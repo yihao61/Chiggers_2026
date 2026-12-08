@@ -15,6 +15,8 @@ The debug APK assembled. An isolated Android emulator preview showed the shift h
 
 - [x] Codex on `zl`: Show accepted and rejected offers in rider history, and keep the pending dispatch queue internal. Debug APK build and SQLite history checks passed.
 
+- [ ] Codex on zl: Add a unified app language and debug dataset reset for the rider settings.
+
 ## Repository layout
 
 - [x] **Codex:** Verify the Markdown links and build instructions after moving the Android project to the repository root. All relative links resolve, and the Windows debug build and unit tests pass.

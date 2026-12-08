@@ -1,6 +1,7 @@
 package com.example.ridervoice.ui
 
 import android.app.Activity
+import androidx.annotation.StringRes
 import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
@@ -33,6 +34,7 @@ import com.example.ridervoice.orders.formatCents
 import com.example.ridervoice.voice.RiderLanguage
 import com.example.ridervoice.voice.VoiceStatus
 import com.example.ridervoice.voice.shiftSpeech
+import com.example.ridervoice.voice.withRiderLanguage
 
 internal data class RiderViewState(
     val shiftOn: Boolean,
@@ -59,6 +61,7 @@ internal class RiderScreen(
     private val onLanguage: (RiderLanguage) -> Unit,
     private val onTravelMode: (TravelMode) -> Unit,
     private val onRefill: () -> Unit,
+    private val onResetSampleData: (() -> Unit)?,
     private val orders: () -> List<OrderRecord>
 ) {
     private enum class Tab { RIDE, ORDERS, SETTINGS }
@@ -76,6 +79,7 @@ internal class RiderScreen(
     private val danger = Color.rgb(255, 176, 164)
 
     private var state: RiderViewState? = null
+    private var localized = activity.withRiderLanguage(RiderLanguage.ENGLISH)
     private var tab = Tab.RIDE
     private var micAllowed = false
     private var voice = VoiceStatus(null, null, null)
@@ -116,6 +120,7 @@ internal class RiderScreen(
 
     fun render(next: RiderViewState) {
         val previous = state
+        if (previous?.language != next.language) localized = activity.withRiderLanguage(next.language)
         state = next
         if (previous?.offer?.id != next.offer?.id) timeMs = null
         val changedWork = previous?.offer?.id != next.offer?.id ||
@@ -163,13 +168,13 @@ internal class RiderScreen(
     private fun drawHeader(screen: RiderViewState) {
         header.setPadding(dp(20), dp(12), dp(20), dp(14))
         addIcon(header, Icon.WAVE, dark, mint, 36)
-        header.addView(text("Rider Voice", 21, ink, true), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply {
+        header.addView(text(string(R.string.app_name), 21, ink, true), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply {
             marginStart = dp(10)
         })
         val stateText = when {
-            !screen.shiftOn -> "Off shift"
-            screen.paused -> "Offers paused"
-            else -> "On shift"
+            !screen.shiftOn -> string(R.string.off_shift)
+            screen.paused -> string(R.string.offers_paused)
+            else -> string(R.string.on_shift)
         }
         val stateColor = if (screen.shiftOn && !screen.paused) mint else muted
         header.addView(pill(stateText, stateColor))
@@ -179,14 +184,14 @@ internal class RiderScreen(
         if (!screen.shiftOn) {
             val resume = screen.delivery != null
             content.add(hero(
-                if (resume) "Resume your\ndelivery" else "Ready to\nride?",
-                if (resume) "Your progress is saved." else "Orders read aloud. Decisions by voice."
+                if (resume) string(R.string.resume_delivery) else string(R.string.ready_to_ride),
+                if (resume) string(R.string.progress_saved) else string(R.string.shift_intro)
             ))
-            content.add(button(if (resume) "Resume shift" else "Start shift", primary = true, action = onShift), 12)
+            content.add(button(if (resume) string(R.string.resume_shift) else string(R.string.start_shift), primary = true, action = onShift), 12)
         } else {
             val (title, details) = when {
-                screen.paused -> "Offers paused" to "Resume when ready for more offers."
-                else -> "Waiting for orders" to "The next offer will be read aloud."
+                screen.paused -> string(R.string.offers_paused) to string(R.string.paused_hint)
+                else -> string(R.string.waiting_orders) to string(R.string.waiting_hint)
             }
             content.add(card(raised).apply {
                 addIcon(this, Icon.WAVE, mint, surface, 46)
@@ -196,16 +201,16 @@ internal class RiderScreen(
         }
 
         screen.message?.let { content.add(text(it, 15, mint, true), 13) }
-        content.add(text("Today", 18, ink, true), 22)
+        content.add(text(string(R.string.today), 18, ink, true), 22)
         content.add(row().apply {
-            weighted(this, metric("Earned", formatCents(screen.summary.earnedToday), mint))
-            weighted(this, metric("Delivered", screen.summary.deliveredToday.toString()), gap = 8)
+            weighted(this, metric(string(R.string.earned), formatCents(screen.summary.earnedToday), mint))
+            weighted(this, metric(string(R.string.delivered), screen.summary.deliveredToday.toString()), gap = 8)
         }, 9)
         content.add(voiceCard(), 14)
         if (screen.shiftOn) {
             content.add(row().apply {
-                weighted(this, button(if (screen.paused) "Resume offers" else "Pause offers", action = onPauseOffers))
-                weighted(this, button("End shift", action = onShift), 8)
+                weighted(this, button(if (screen.paused) string(R.string.resume_offers) else string(R.string.pause_offers), action = onPauseOffers))
+                weighted(this, button(string(R.string.end_shift), action = onShift), 8)
             }, 12)
         }
     }
@@ -236,13 +241,13 @@ internal class RiderScreen(
     }
 
     private fun drawOffer(screen: RiderViewState, order: Order) {
-        content.add(text("Incoming order", 28, ink, true))
+        content.add(text(string(R.string.incoming_order), 28, ink, true))
         content.add(card().apply {
             add(row().apply {
                 weighted(this, column().apply {
-                    add(text("Delivery fee", 14, muted))
+                    add(text(string(R.string.delivery_fee), 14, muted))
                     add(text(order.fee, 42, mint, true), 2)
-                    add(text("${order.km} total", 16, ink, true), 2)
+                    add(text(string(R.string.total_distance, order.km), 16, ink, true), 2)
                 })
                 val dial = TimerDial()
                 timer = dial
@@ -250,8 +255,8 @@ internal class RiderScreen(
                 dial.show(timeMs, 60_000)
             })
             add(divider(), 16)
-            add(routeStop("Pickup", order.pickup, order.restaurant, mint), 14)
-            add(routeStop("Drop-off", order.dropoff, "", amber), 17)
+            add(routeStop(string(R.string.pickup), order.pickup, order.restaurant, mint), 14)
+            add(routeStop(string(R.string.dropoff), order.dropoff, "", amber), 17)
         }, 14)
         screen.message?.let { content.add(text(it, 15, amber, true), 12) }
         content.add(voiceCard(), 14)
@@ -259,44 +264,44 @@ internal class RiderScreen(
 
     private fun drawDelivery(screen: RiderViewState, delivery: Delivery) {
         val pickup = delivery.stage == DeliveryStage.PICKUP
-        content.add(text(if (screen.confirming) "Confirm drop-off" else "Active delivery", 28, ink, true))
+        content.add(text(if (screen.confirming) string(R.string.confirm_dropoff) else string(R.string.active_delivery), 28, ink, true))
         content.add(card().apply {
             add(row().apply {
-                weighted(this, pill(if (pickup) "Pickup" else "Picked up", mint, if (pickup) raised else surface))
-                weighted(this, pill("Drop-off", if (pickup) muted else mint, if (pickup) surface else raised), 8)
+                weighted(this, pill(if (pickup) string(R.string.pickup) else string(R.string.picked_up), mint, if (pickup) raised else surface))
+                weighted(this, pill(string(R.string.dropoff), if (pickup) muted else mint, if (pickup) surface else raised), 8)
             })
             add(divider(), 16)
-            add(text(if (screen.confirming) "Delivered to" else if (pickup) "Head to pickup" else "Head to drop-off", 15, mint, true), 16)
+            add(text(if (screen.confirming) string(R.string.delivered_to) else if (pickup) string(R.string.head_to_pickup) else string(R.string.head_to_dropoff), 15, mint, true), 16)
             add(text(delivery.destination, 34, ink, true), 4)
             if (pickup) add(text(delivery.order.restaurant, 17, muted), 5)
-            add(routeStop(if (pickup) "Then drop off" else "Picked up from",
+            add(routeStop(if (pickup) string(R.string.next_dropoff) else string(R.string.picked_up_from),
                 if (pickup) delivery.order.dropoff else delivery.order.pickup, "", if (pickup) amber else muted), 20)
             add(divider(), 16)
             add(row().apply {
-                weighted(this, metric("Delivery fee", delivery.order.fee, mint))
-                weighted(this, metric("Route distance", delivery.order.km), 8)
+                weighted(this, metric(string(R.string.delivery_fee), delivery.order.fee, mint))
+                weighted(this, metric(string(R.string.route_distance), delivery.order.km), 8)
             }, 12)
         }, 14)
         screen.message?.let { content.add(text(it, 15, amber, true), 12) }
         content.add(voiceCard(), 14)
-        if (!screen.confirming) content.add(button("End shift", action = onShift), 12)
+        if (!screen.confirming) content.add(button(string(R.string.end_shift), action = onShift), 12)
     }
 
     private fun drawOrders() {
-        content.add(text("Orders", 28, ink, true))
+        content.add(text(string(R.string.orders), 28, ink, true))
         val records = orders()
         if (records.isEmpty()) {
-            content.add(card().apply { add(text("Accepted and rejected orders will appear here.", 17, ink, true)) }, 14)
+            content.add(card().apply { add(text(string(R.string.history_empty), 17, ink, true)) }, 14)
             return
         }
         for (record in records) {
             val order = record.order
             val label = when {
-                record.stage == DeliveryStage.DELIVERED -> "Delivered"
-                record.stage == DeliveryStage.PICKUP -> "Pickup due"
-                record.stage == DeliveryStage.DROPOFF -> "Drop-off due"
-                record.status == OrderStatus.ACCEPTED -> "Accepted"
-                record.status == OrderStatus.REJECTED -> "Rejected"
+                record.stage == DeliveryStage.DELIVERED -> string(R.string.delivered)
+                record.stage == DeliveryStage.PICKUP -> string(R.string.pickup_due)
+                record.stage == DeliveryStage.DROPOFF -> string(R.string.dropoff_due)
+                record.status == OrderStatus.ACCEPTED -> string(R.string.accepted)
+                record.status == OrderStatus.REJECTED -> string(R.string.rejected)
                 else -> continue
             }
             content.add(card().apply {
@@ -311,8 +316,9 @@ internal class RiderScreen(
     }
 
     private fun drawSettings(screen: RiderViewState) {
-        content.add(text("Settings", 28, ink, true))
-        content.add(text("Voice language", 18, ink, true), 17)
+        content.add(text(string(R.string.settings), 28, ink, true))
+        content.add(text(string(R.string.language), 18, ink, true), 17)
+        content.add(text(string(R.string.language_detail), 14, muted), 4)
         for (language in RiderLanguage.entries) {
             content.add(row().apply {
                 setPadding(dp(16), dp(10), dp(16), dp(10))
@@ -325,21 +331,31 @@ internal class RiderScreen(
                 setOnClickListener { onLanguage(language) }
             }, 7)
         }
-        content.add(text("Directions mode", 18, ink, true), 17)
+        content.add(text(string(R.string.directions_mode), 18, ink, true), 17)
         content.add(row().apply {
-            weighted(this, button(TravelMode.BICYCLE.label, primary = screen.travelMode == TravelMode.BICYCLE) {
+            weighted(this, button(string(R.string.bicycle), primary = screen.travelMode == TravelMode.BICYCLE) {
                 onTravelMode(TravelMode.BICYCLE)
             })
-            weighted(this, button(TravelMode.MOTORBIKE.label, primary = screen.travelMode == TravelMode.MOTORBIKE) {
+            weighted(this, button(string(R.string.motorbike), primary = screen.travelMode == TravelMode.MOTORBIKE) {
                 onTravelMode(TravelMode.MOTORBIKE)
             }, 8)
         }, 8)
         content.add(voiceCard(), 15)
         content.add(card().apply {
-            add(text("Order source", 18, ink, true))
-            add(text("Local sample queue", 15, muted), 4)
-            add(button("Reload sample orders", action = onRefill), 11)
+            add(text(string(R.string.order_source), 18, ink, true))
+            add(text(string(R.string.sample_queue), 15, muted), 4)
+            add(button(string(R.string.reload_samples), action = onRefill), 11)
         }, 15)
+        onResetSampleData?.let { resetSampleData ->
+            content.add(card().apply {
+                add(text(string(R.string.debug_data), 18, ink, true))
+                if (screen.shiftOn) add(text(string(R.string.end_shift_to_reset), 14, muted), 4)
+                add(button(string(R.string.reset_sample_data), color = danger, action = resetSampleData).apply {
+                    isEnabled = !screen.shiftOn
+                    if (screen.shiftOn) alpha = 0.5f
+                }, 11)
+            }, 15)
+        }
         screen.message?.let { content.add(text(it, 15, mint, true), 11) }
     }
 
@@ -347,17 +363,17 @@ internal class RiderScreen(
         footer.setPadding(dp(20), dp(8), dp(20), dp(12))
         when {
             tab == Tab.RIDE && screen.offer != null -> footer.add(row().apply {
-                weighted(this, button("Reject", color = danger, action = onReject))
-                weighted(this, button("Accept", primary = true, action = onAccept), 10)
+                weighted(this, button(string(R.string.reject), color = danger, action = onReject))
+                weighted(this, button(string(R.string.accept), primary = true, action = onAccept), 10)
             })
             tab == Tab.RIDE && screen.shiftOn && screen.delivery != null -> footer.add(row().apply {
                 if (screen.confirming) {
-                    weighted(this, button("Cancel", action = onCancel))
-                    weighted(this, button("Confirm", primary = true, action = onConfirm), 10)
+                    weighted(this, button(string(R.string.cancel), action = onCancel))
+                    weighted(this, button(string(R.string.confirm), primary = true, action = onConfirm), 10)
                 } else {
-                    weighted(this, button("Directions", action = onDirections))
+                    weighted(this, button(string(R.string.directions), action = onDirections))
                     weighted(this, button(
-                        if (screen.delivery.stage == DeliveryStage.PICKUP) "Picked up" else "Delivered",
+                        if (screen.delivery.stage == DeliveryStage.PICKUP) string(R.string.picked_up) else string(R.string.delivered),
                         primary = true, action = onAdvance
                     ), 10)
                 }
@@ -365,9 +381,9 @@ internal class RiderScreen(
             else -> footer.add(row().apply {
                 background = rounded(surface, 20, line)
                 setPadding(dp(6), dp(5), dp(6), dp(5))
-                weighted(this, navItem(Tab.RIDE, Icon.ROUTE, "Ride"))
-                weighted(this, navItem(Tab.ORDERS, Icon.ORDERS, "Orders"), 4)
-                weighted(this, navItem(Tab.SETTINGS, Icon.SETTINGS, "Settings"), 4)
+                weighted(this, navItem(Tab.RIDE, Icon.ROUTE, string(R.string.ride)))
+                weighted(this, navItem(Tab.ORDERS, Icon.ORDERS, string(R.string.orders)), 4)
+                weighted(this, navItem(Tab.SETTINGS, Icon.SETTINGS, string(R.string.settings)), 4)
             })
         }
     }
@@ -409,28 +425,28 @@ internal class RiderScreen(
         val screen = state ?: return
         val speech = screen.language.shiftSpeech
         val title = when {
-            !micAllowed -> "Microphone off"
-            !screen.shiftOn -> "Voice standby"
-            voice.speaking -> "Reading aloud"
-            voice.recognitionBlocked -> "Voice input unavailable"
-            voice.listening -> "Listening"
-            else -> "Voice controls ready"
+            !micAllowed -> string(R.string.microphone_off)
+            !screen.shiftOn -> string(R.string.voice_standby)
+            voice.speaking -> string(R.string.reading_aloud)
+            voice.recognitionBlocked -> string(R.string.voice_unavailable)
+            voice.listening -> string(R.string.listening)
+            else -> string(R.string.voice_ready)
         }
         val detail = when {
             tab == Tab.SETTINGS -> listOfNotNull(
-                voice.recognitionTag?.let { "Mic $it" },
-                voice.speechTag?.let { "Playback $it" },
+                voice.recognitionTag?.let { string(R.string.microphone_locale, it) },
+                voice.speechTag?.let { string(R.string.playback_locale, it) },
                 voice.notice
             ).joinToString(" · ").ifBlank { screen.language.label }
-            screen.shiftOn && micAllowed && voice.speaking -> "Microphone paused during playback."
-            !micAllowed -> "Tap controls are available."
-            !screen.shiftOn -> screen.language.label + " · Starts with your shift"
-            voice.recognitionBlocked -> voice.notice ?: "Use the tap controls."
+            screen.shiftOn && micAllowed && voice.speaking -> string(R.string.microphone_paused)
+            !micAllowed -> string(R.string.tap_controls_available)
+            !screen.shiftOn -> string(R.string.voice_starts_with_shift, screen.language.label)
+            voice.recognitionBlocked -> voice.notice ?: string(R.string.use_tap_controls)
             screen.confirming -> speech.confirmDropoff
             screen.offer != null -> speech.offerHelp
-            screen.delivery?.stage == DeliveryStage.PICKUP -> "Say “${speech.directionsExample}” or “${speech.pickupExample}”"
-            screen.delivery != null -> "Say “${speech.directionsExample}” or “${speech.dropoffExample}”"
-            else -> "Say “${speech.statusExample}” for your delivery total."
+            screen.delivery?.stage == DeliveryStage.PICKUP -> string(R.string.say_either_command, speech.directionsExample, speech.pickupExample)
+            screen.delivery != null -> string(R.string.say_either_command, speech.directionsExample, speech.dropoffExample)
+            else -> string(R.string.say_status_command, speech.statusExample)
         }
         voiceTitle?.text = title
         voiceDetail?.text = detail
@@ -492,6 +508,8 @@ internal class RiderScreen(
         setBackgroundColor(line)
         layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, dp(1))
     }
+
+    private fun string(@StringRes id: Int, vararg args: Any): String = localized.getString(id, *args)
 
     private fun dp(value: Int) = (value * activity.resources.displayMetrics.density + 0.5f).toInt()
 
@@ -589,7 +607,7 @@ internal class RiderScreen(
     private inner class TimerDial : View(activity) {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val arc = RectF()
-        init { contentDescription = "Timer starts after the announcement" }
+        init { contentDescription = string(R.string.timer_starts_after_announcement) }
 
         private var remaining: Long? = null
         private var total = 60_000L
@@ -598,8 +616,8 @@ internal class RiderScreen(
             if (remaining == left && total == max) return
             remaining = left
             total = max
-            contentDescription = left?.let { "${(it + 999) / 1000} seconds to decide" }
-                ?: "Timer starts after the announcement"
+            contentDescription = left?.let { string(R.string.timer_time_left, (it + 999) / 1000) }
+                ?: string(R.string.timer_starts_after_announcement)
             invalidate()
         }
 
@@ -622,7 +640,7 @@ internal class RiderScreen(
             paint.textAlign = Paint.Align.CENTER
             paint.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             paint.textSize = dp(23).toFloat()
-            canvas.drawText(left?.let { "${(it + 999) / 1000}s" } ?: "–", width / 2f,
+            canvas.drawText(left?.let { string(R.string.timer_short, (it + 999) / 1000) } ?: "–", width / 2f,
                 height / 2f - (paint.ascent() + paint.descent()) / 2f, paint)
         }
     }

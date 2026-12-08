@@ -14,9 +14,9 @@ fun formatCents(cents: Long): String = String.format(Locale.US, "$%d.%02d", cent
 enum class OrderStatus { PENDING, ACCEPTED, REJECTED, EXPIRED }
 enum class DeliveryStage { PICKUP, DROPOFF, DELIVERED }
 
-internal enum class TravelMode(val label: String, val mapsValue: String) {
-    BICYCLE("Bicycle", "bicycling"),
-    MOTORBIKE("Motorbike", "two-wheeler")
+internal enum class TravelMode(val mapsValue: String) {
+    BICYCLE("bicycling"),
+    MOTORBIKE("two-wheeler")
 }
 
 data class OrderTotals(

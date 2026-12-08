@@ -1,6 +1,10 @@
 package com.example.ridervoice
 
 import android.Manifest
+import android.app.AlertDialog
+import android.content.Context
+import android.content.pm.ApplicationInfo
+import androidx.annotation.StringRes
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -31,6 +35,7 @@ import com.example.ridervoice.voice.VoiceStatus
 import com.example.ridervoice.voice.destinationSpeech
 import com.example.ridervoice.voice.deliverySummarySpeech
 import com.example.ridervoice.voice.shiftSpeech
+import com.example.ridervoice.voice.withRiderLanguage
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -50,6 +55,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var voice: Voice
     private val handler = Handler(Looper.getMainLooper())
     private var language = RiderLanguage.ENGLISH
+    private lateinit var localized: Context
+    private val debuggable get() = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
     private var travelMode = TravelMode.BICYCLE
     private var voiceStatus = VoiceStatus(null, null, null)
     private var foreground = false
@@ -89,6 +96,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val savedLanguage = getPreferences(MODE_PRIVATE).getString("voice_language", null)
         language = RiderLanguage.entries.firstOrNull { it.name == savedLanguage } ?: RiderLanguage.ENGLISH
+        localized = withRiderLanguage(language)
         val savedTravelMode = getPreferences(MODE_PRIVATE).getString("travel_mode", null)
         travelMode = TravelMode.entries.firstOrNull { it.name == savedTravelMode } ?: TravelMode.BICYCLE
         db = OrderDb(this)
@@ -114,6 +122,7 @@ class MainActivity : ComponentActivity() {
             onLanguage = ::selectLanguage,
             onTravelMode = ::selectTravelMode,
             onRefill = ::refillQueue,
+            onResetSampleData = if (debuggable) ::confirmResetSampleData else null,
             orders = db::orderHistory
         )
         voice = Voice(this, language, ::onRecognitionFinal) {
@@ -150,7 +159,7 @@ class MainActivity : ComponentActivity() {
 
     private fun toggleShift() {
         when {
-            onShift -> stopShift("Shift ended.", speak = true)
+            onShift -> stopShift(string(R.string.shift_ended), speak = true)
             requestingMicrophone -> return
             microphoneAllowed() -> startShift()
             else -> {
@@ -216,7 +225,7 @@ class MainActivity : ComponentActivity() {
 
     private fun announce(current: Offer) {
         if (!foreground || offer !== current) return
-        message = if (current.deadline == null) "Reading the offer aloud…" else "Repeating the offer…"
+        message = if (current.deadline == null) string(R.string.reading_offer) else string(R.string.repeating_offer)
         render()
         say(current.order.spoken(language)) {
             if (offer === current) {
@@ -244,22 +253,22 @@ class MainActivity : ComponentActivity() {
         clearInteraction()
         delivery = db.activeDelivery()
         if (!decided) {
-            message = "The order is no longer available."
+            message = string(R.string.order_unavailable)
             render()
             readyForWork()
             return
         }
         val prompt = when (outcome) {
             OrderStatus.ACCEPTED -> {
-                message = "Order accepted."
+                message = string(R.string.order_accepted)
                 language.accepted + " " + checkNotNull(delivery).let(::spokenDestination)
             }
             OrderStatus.REJECTED -> {
-                message = "Order rejected."
+                message = string(R.string.order_rejected)
                 language.rejected
             }
             OrderStatus.EXPIRED -> {
-                message = "Offer timed out."
+                message = string(R.string.offer_timed_out)
                 language.expired
             }
             OrderStatus.PENDING -> error("A decision must close the offer")
@@ -283,14 +292,14 @@ class MainActivity : ComponentActivity() {
             say(speech.unavailable)
             return
         }
-        updateDelivery(current, "Pickup recorded.", speech.pickedUp + " " + language.destinationSpeech(false, current.order.dropoff))
+        updateDelivery(current, string(R.string.pickup_recorded), speech.pickedUp + " " + language.destinationSpeech(false, current.order.dropoff))
     }
 
     private fun updateDelivery(current: Delivery, written: String, spoken: String) {
         val changed = db.advance(current)
         delivery = db.activeDelivery()
         clearInteraction()
-        message = if (changed) written else "The delivery has already changed."
+        message = if (changed) written else string(R.string.delivery_changed)
         render()
         say(if (changed) spoken else speech.unavailable) { readyForWork() }
     }
@@ -317,7 +326,7 @@ class MainActivity : ComponentActivity() {
             say(speech.unavailable)
             return
         }
-        updateDelivery(current, "Delivery completed.", speech.delivered)
+        updateDelivery(current, string(R.string.delivery_completed), speech.delivered)
     }
 
     private fun cancelDropoff() {
@@ -350,7 +359,7 @@ class MainActivity : ComponentActivity() {
                 val maps = Intent(Intent.ACTION_VIEW, route).setPackage("com.google.android.apps.maps")
                 val otherMaps = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=$address"))
                 if (!openMap(maps) && !openMap(otherMaps)) {
-                    message = "No maps app found for this destination."
+                    message = string(R.string.maps_not_found)
                     render()
                     say(speech.mapsUnavailable)
                 }
@@ -383,7 +392,7 @@ class MainActivity : ComponentActivity() {
         }
         offersPaused = paused
         if (paused) handler.removeCallbacks(nextOffer)
-        message = if (paused) "New offers paused." else "New offers resumed."
+        message = if (paused) string(R.string.new_offers_paused) else string(R.string.new_offers_resumed)
         render()
         say(if (paused) speech.paused else speech.resumed) { readyForWork(0) }
     }
@@ -391,6 +400,7 @@ class MainActivity : ComponentActivity() {
     private fun selectLanguage(selected: RiderLanguage) {
         if (language == selected) return
         language = selected
+        localized = withRiderLanguage(selected)
         getPreferences(MODE_PRIVATE).edit().putString("voice_language", selected.name).apply()
         clearInteraction()
         voice.selectLanguage(selected)
@@ -400,8 +410,26 @@ class MainActivity : ComponentActivity() {
         else readyForWork()
     }
 
+    private fun string(@StringRes id: Int): String = localized.getString(id)
+
+    private fun confirmResetSampleData() {
+        if (!debuggable || onShift) return
+        AlertDialog.Builder(this)
+            .setTitle(string(R.string.reset_sample_data))
+            .setMessage(string(R.string.reset_data_warning))
+            .setNegativeButton(string(R.string.cancel), null)
+            .setPositiveButton(string(R.string.reset)) { _, _ ->
+                if (!onShift) {
+                    db.reset()
+                    delivery = null
+                    stopShift(string(R.string.sample_data_reset), speak = false)
+                }
+            }
+            .show()
+    }
+
     private fun refillQueue() {
-        message = if (db.refillQueue()) "Sample orders loaded." else "Finish the current queue before reloading."
+        message = if (db.refillQueue()) string(R.string.samples_loaded) else string(R.string.finish_queue_before_reloading)
         render()
         if (onShift && !offersPaused) readyForWork()
     }
@@ -437,7 +465,7 @@ class MainActivity : ComponentActivity() {
 
     private fun classify(current: Offer, candidate: SentenceCandidate) {
         voice.stopListening()
-        message = "Checking your command…"
+        message = string(R.string.checking_command)
         render()
         val request = lifecycleScope.launch(start = CoroutineStart.LAZY) {
             val answer = interpreter.interpret(candidate)
@@ -481,7 +509,7 @@ class MainActivity : ComponentActivity() {
             Command.DIRECTIONS -> directions()
             Command.PAUSE -> setOfferPause(true)
             Command.RESUME -> setOfferPause(false)
-            Command.END_SHIFT -> if (offer != null) say(speech.decideFirst) else stopShift("Shift ended.", speak = true)
+            Command.END_SHIFT -> if (offer != null) say(speech.decideFirst) else stopShift(string(R.string.shift_ended), speak = true)
             Command.PICKED_UP -> pickUp()
             Command.DELIVERED -> requestDropoffConfirmation()
             Command.CONFIRM_DELIVERY -> confirmDropoff()

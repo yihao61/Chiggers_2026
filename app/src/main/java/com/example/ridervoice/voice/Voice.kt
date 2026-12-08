@@ -12,6 +12,8 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import androidx.annotation.StringRes
+import com.example.ridervoice.R
 import java.util.Locale
 
 data class VoiceStatus(
@@ -53,6 +55,7 @@ internal class Voice(
 ) {
     private val handler = Handler(Looper.getMainLooper())
     private var language = initialLanguage
+    private var localized = context.withRiderLanguage(initialLanguage)
     private var ttsReady = false
     private var speechTag: String? = null
     private var speechId = 0
@@ -89,7 +92,7 @@ internal class Voice(
             }
             @Deprecated("Required by Android")
             override fun onError(id: String?) {
-                handler.post { finishSpeech(id, "Speech playback unavailable") }
+                handler.post { finishSpeech(id, string(R.string.playback_unavailable)) }
             }
         })
     }
@@ -98,9 +101,12 @@ internal class Voice(
         if (language == selected) return
         stopAll()
         language = selected
+        localized = context.withRiderLanguage(selected)
         recognitionIndex = 0
         applySpeechLanguage()
     }
+
+    private fun string(@StringRes id: Int, vararg args: Any): String = localized.getString(id, *args)
 
     private fun applySpeechLanguage() {
         speechTag = if (ttsReady) language.localeTags.firstNotNullOfOrNull { tag ->
@@ -121,7 +127,7 @@ internal class Voice(
             tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, id) == TextToSpeech.SUCCESS
         val timeout = Runnable {
             tts.stop()
-            finishSpeech(id, if (spoken) "Speech playback timed out" else "Speech playback unavailable")
+            finishSpeech(id, if (spoken) string(R.string.playback_timed_out) else string(R.string.playback_unavailable))
         }
         speechTimeout = timeout
         handler.postDelayed(timeout, if (spoken) 20_000 else 0)
@@ -202,7 +208,7 @@ internal class Voice(
             if (attempt == null) {
                 recognitionTag = null
                 recognitionBlocked = true
-                notice = "Speech recognition unavailable. Use the buttons."
+                notice = string(R.string.recognition_unavailable)
                 publish()
                 return
             }
@@ -217,7 +223,7 @@ internal class Voice(
             stopListening()
             recognitionTag = null
             recognitionBlocked = true
-            notice = "Microphone permission unavailable. Use the buttons."
+            notice = string(R.string.microphone_permission_unavailable)
             publish()
         } catch (_: IllegalStateException) {
             handleRecognitionError(SpeechRecognizer.ERROR_CLIENT)
@@ -268,25 +274,25 @@ internal class Voice(
         when (error) {
             SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> retry(250)
             SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> {
-                notice = "Recognition network unavailable. Use the buttons."
+                notice = string(R.string.recognition_network_unavailable)
                 retry(1_500)
             }
             SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> {
                 recognitionTag = null
                 if (recognitionIndex + 1 < language.localeTags.size) {
                     recognitionIndex++
-                    notice = "Trying recognition in ${language.localeTags[recognitionIndex]}."
+                    notice = string(R.string.recognition_fallback, language.localeTags[recognitionIndex])
                     retry(250)
                 } else {
-                    notice = "Recognition unavailable for ${language.label}. Use the buttons."
+                    notice = string(R.string.recognition_language_unavailable, language.label)
                 }
             }
             SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
                 recognitionTag = null
-                notice = "Microphone unavailable. Use the buttons."
+                notice = string(R.string.microphone_unavailable)
             }
             else -> {
-                notice = "Reconnecting speech recognition. Use the buttons."
+                notice = string(R.string.recognition_reconnecting)
                 retry(1_000)
             }
         }
