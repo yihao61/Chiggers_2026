@@ -18,7 +18,8 @@ class RiderScreen(
     onAccept: () -> Unit,
     onReject: () -> Unit,
     onShift: () -> Unit,
-    onReset: () -> Unit
+    onReset: () -> Unit,
+    onLanguage: () -> Unit
 ) {
     private val dp = activity.resources.displayMetrics.density
 
@@ -33,6 +34,7 @@ class RiderScreen(
     private val rejectButton = button("Reject", "#B3403A", onReject)
     private val shiftButton = button("Start shift", "#2F6FDE", onShift)
     private val resetButton = button("Reset demo", "#46536A", onReset)
+    private val languageButton = button("Language", "#46536A", onLanguage)
 
     init {
         val content = LinearLayout(activity).apply {
@@ -42,7 +44,8 @@ class RiderScreen(
             setPadding(pad, pad, pad, pad)
             listOf(
                 status, fee, details, countdown, bar, heard,
-                row(rejectButton, acceptButton), row(resetButton, shiftButton), score
+                row(rejectButton, acceptButton), row(resetButton, shiftButton),
+                languageButton, score
             ).forEach { addView(it, LinearLayout.LayoutParams(-1, -2)) }
         }
         // The outer layout keeps everything clear of the status and navigation bars.
@@ -60,6 +63,8 @@ class RiderScreen(
     fun showHeard(text: String) { heard.text = text }
 
     fun showShift(on: Boolean) { shiftButton.text = if (on) "End shift" else "Start shift" }
+
+    fun showLanguage(label: String) { languageButton.text = "Language: $label" }
 
     fun showScore(accepted: Int, rejected: Int, expired: Int, waiting: Int) {
         score.text = "Accepted $accepted   Rejected $rejected   Timed out $expired   Waiting $waiting"

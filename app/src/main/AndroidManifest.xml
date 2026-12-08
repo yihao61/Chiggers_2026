@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Needed for the Gemini call that reads full sentences. -->
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <!-- Lets the app find the phone's speech recognition and text-to-speech services -->
     <queries>

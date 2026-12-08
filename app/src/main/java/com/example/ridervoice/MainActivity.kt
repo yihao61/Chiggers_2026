@@ -11,6 +11,8 @@ import android.view.WindowManager
 import com.example.ridervoice.ai.AiInterpreter
 import com.example.ridervoice.ai.Command
 import com.example.ridervoice.ai.CommandParser
+import com.example.ridervoice.ai.Language
+import com.example.ridervoice.ai.Languages
 import com.example.ridervoice.orders.Order
 import com.example.ridervoice.orders.OrderDb
 import com.example.ridervoice.ui.RiderScreen
@@ -39,6 +41,9 @@ class MainActivity : Activity() {
     private var deadline = 0L
     private var awakeUntil = 0L
 
+    private var language: Language = Languages.default
+    private val parser = CommandParser(language)
+
     private val nextOrder = Runnable { showNextOrder() }
     private val tick = object : Runnable {
         override fun run() {
@@ -64,9 +69,11 @@ class MainActivity : Activity() {
             onReset = {
                 db.reset()
                 stopShift("Demo reset. Tap Start shift")
-            }
+            },
+            onLanguage = { cycleLanguage() }
         )
         voice = Voice(this, onHeard = { understand(it) }, onInfo = { screen.showHeard(it) })
+        applyLanguage(language)
         clearOrder("Tap Start shift")
     }
 
@@ -100,6 +107,17 @@ class MainActivity : Activity() {
         voice.stopAll()
         screen.showShift(false)
         clearOrder(message)
+    }
+
+    // ── Language ──
+
+    private fun cycleLanguage() = applyLanguage(Languages.next(language))
+
+    private fun applyLanguage(lang: Language) {
+        language = lang
+        parser.setLanguage(lang)
+        voice.setLanguage(lang)
+        screen.showLanguage(lang.label)
     }
 
     // ── Orders ──
@@ -148,7 +166,7 @@ class MainActivity : Activity() {
     private fun understand(options: List<String>) {
         val order = current ?: return
         val awake = SystemClock.elapsedRealtime() < awakeUntil
-        val commands = options.map { CommandParser.parse(it, awake) }
+        val commands = options.map { parser.parse(it, awake) }
         // Use the best guess. If it made no sense, see whether another guess did.
         val command = commands.firstOrNull { it != Command.NONE && it != Command.UNCLEAR }
             ?.takeUnless { Command.ACCEPT in commands && Command.REJECT in commands }

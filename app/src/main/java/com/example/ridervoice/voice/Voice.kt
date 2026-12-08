@@ -12,6 +12,8 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import com.example.ridervoice.ai.Language
+import com.example.ridervoice.ai.Languages
 import java.util.Locale
 
 // JOB: talking (text-to-speech) and listening (speech recognition).
@@ -24,7 +26,15 @@ class Voice(
     private val onInfo: (String) -> Unit
 ) {
     /** The language the mic listens for. Examples: en-SG, cmn-Hans-CN, ms-MY, ta-IN */
-    var language = "en-SG"
+    var language = Languages.default.speechLocale
+
+    /** Switches both the mic language and the speaking voice to match the rider's choice. */
+    fun setLanguage(lang: Language) {
+        language = lang.speechLocale
+        if (ttsReady) tts?.setLanguage(toLocale(lang.ttsLocale))
+    }
+
+    private fun toLocale(tag: String): Locale = Locale.forLanguageTag(tag)
 
     private val handler = Handler(Looper.getMainLooper())
     private var tts: TextToSpeech? = null
@@ -42,7 +52,7 @@ class Voice(
     init {
         tts = TextToSpeech(context) { result ->
             ttsReady = result == TextToSpeech.SUCCESS
-            if (ttsReady) tts?.setLanguage(Locale.UK)
+            if (ttsReady) tts?.setLanguage(toLocale(language))
         }
         tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(id: String?) {}
