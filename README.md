@@ -18,17 +18,17 @@ Rider Voice is an Android demo for delivery riders. It reads an incoming order a
 | --- | --- | --- |
 | App flow | [MainActivity.kt](app/src/main/java/com/example/ridervoice/MainActivity.kt) | Shift, microphone permission, active order, wake window, decision timer, and final outcomes |
 | Rider UI | [RiderScreen.kt](app/src/main/java/com/example/ridervoice/ui/RiderScreen.kt) | Android Views for the order, transcript, countdown, controls, and counts |
-| Local commands | [CommandParser.kt](app/src/main/java/com/example/ridervoice/ai/CommandParser.kt) | English wake words, commands, recognition variants such as “except,” and basic ambiguity handling |
-| Sentence fallback | [AiInterpreter.kt](app/src/main/java/com/example/ridervoice/ai/AiInterpreter.kt) | Intended Gemini integration point. Currently returns `UNCLEAR`, which prompts the rider again |
+| Local commands | [CommandParser.kt](app/src/main/java/com/example/ridervoice/ai/CommandParser.kt) | English wake words, complete command phrases, recognition variants such as “except,” and agreement across final recognition alternatives |
+| Sentence fallback | [AiInterpreter.kt](app/src/main/java/com/example/ridervoice/ai/AiInterpreter.kt) | Stub for the planned Gemini integration. Unclear voice input currently prompts the rider again through the local decision flow |
 | Voice | [Voice.kt](app/src/main/java/com/example/ridervoice/voice/Voice.kt) | Android speech recognition, text-to-speech, wake beep, and microphone restarts |
 | Demo orders | [Orders.kt](app/src/main/java/com/example/ridervoice/orders/Orders.kt) | Five seeded Singapore routes, fee and distance formatting, and SQLite order status |
 
 ## Current gaps
 
-- **First fix:** The parser checks the first four words after the last wake word, or the first four words in an already-awake utterance. “Rider, take your time” and “we should take a break” during the wake window both return `ACCEPT`. Both cases were reproduced against the parser on the JVM.
+- **English voice decisions:** “Rider, take your time,” chatter during the wake window, and utterances with corrections leave the order pending. The app asks again when final recognition alternatives disagree on a command.
 - **Language and voice:** Recognition starts in Singapore English (`en-SG`) and falls back to US English on unsupported-language errors. Text-to-speech requests UK English. The parser tokenizes English text. The language picker, Mandarin, Malay, and real-device voice validation are planned.
 - **Order flow:** The demo shows outcome counts. Earnings and additional fixtures are planned. Starting a shift currently requires microphone permission, so button fallback applies once an order is on screen.
-- **Test coverage:** The checked-in tests are Android template smoke checks. The [plan](PLAN.md#demo-verification) lists the behavior to cover before the team demos the app.
+- **Test coverage:** JVM tests cover the English wake gate, complete phrases, and conflicting recognition alternatives. The [plan](PLAN.md#demo-verification) lists the on-device demo checks.
 
 ## Run locally
 

@@ -8,7 +8,6 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.WindowManager
-import com.example.ridervoice.ai.AiInterpreter
 import com.example.ridervoice.ai.Command
 import com.example.ridervoice.ai.CommandParser
 import com.example.ridervoice.orders.Order
@@ -133,6 +132,7 @@ class MainActivity : Activity() {
 
     private fun clearOrder(message: String) {
         current = null
+        deadline = 0L
         screen.clearOrder()
         screen.showMessage(message)
         screen.showScore(db.count("ACCEPTED"), db.count("REJECTED"), db.count("EXPIRED"), db.count("PENDING"))
@@ -146,23 +146,9 @@ class MainActivity : Activity() {
     }
 
     private fun understand(options: List<String>) {
-        val order = current ?: return
-        val awake = SystemClock.elapsedRealtime() < awakeUntil
-        val commands = options.map { CommandParser.parse(it, awake) }
-        // Use the best guess. If it made no sense, see whether another guess did.
-        val command = commands.firstOrNull { it != Command.NONE && it != Command.UNCLEAR }
-            ?.takeUnless { Command.ACCEPT in commands && Command.REJECT in commands }
-            ?: if (commands.all { it == Command.NONE }) Command.NONE else Command.UNCLEAR
-
-        if (command != Command.UNCLEAR) { act(command); return }
-
-        // The quick rules couldn't work it out, so ask the AI.
-        voice.stopListening()
-        screen.showMessage("Thinking...")
-        AiInterpreter.interpret(options.first(), order) { answer ->
-            // Ignore the answer if the rider already decided or the time ran out.
-            if (current === order) act(answer)
-        }
+        val now = SystemClock.elapsedRealtime()
+        if (current == null || now >= deadline) return
+        act(CommandParser.parseAlternatives(options, awake = now < awakeUntil))
     }
 
     private fun act(command: Command) {
