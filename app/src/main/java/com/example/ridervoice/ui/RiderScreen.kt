@@ -185,8 +185,7 @@ internal class RiderScreen(
             content.add(button(if (resume) "Resume shift" else "Start shift", primary = true, action = onShift), 12)
         } else {
             val (title, details) = when {
-                screen.paused -> "Offers paused" to "Your queue is saved."
-                screen.summary.queued == 0 -> "Queue clear" to "Reload sample orders in Settings."
+                screen.paused -> "Offers paused" to "Resume when ready for more offers."
                 else -> "Waiting for orders" to "The next offer will be read aloud."
             }
             content.add(card(raised).apply {
@@ -201,7 +200,6 @@ internal class RiderScreen(
         content.add(row().apply {
             weighted(this, metric("Earned", formatCents(screen.summary.earnedToday), mint))
             weighted(this, metric("Delivered", screen.summary.deliveredToday.toString()), gap = 8)
-            weighted(this, metric("In queue", screen.summary.queued.toString()), gap = 8)
         }, 9)
         content.add(voiceCard(), 14)
         if (screen.shiftOn) {
@@ -288,7 +286,7 @@ internal class RiderScreen(
         content.add(text("Orders", 28, ink, true))
         val records = orders()
         if (records.isEmpty()) {
-            content.add(card().apply { add(text("No orders yet", 17, ink, true)) }, 14)
+            content.add(card().apply { add(text("Accepted and rejected orders will appear here.", 17, ink, true)) }, 14)
             return
         }
         for (record in records) {
@@ -297,10 +295,9 @@ internal class RiderScreen(
                 record.stage == DeliveryStage.DELIVERED -> "Delivered"
                 record.stage == DeliveryStage.PICKUP -> "Pickup due"
                 record.stage == DeliveryStage.DROPOFF -> "Drop-off due"
-                record.status == OrderStatus.PENDING -> "Queued"
                 record.status == OrderStatus.ACCEPTED -> "Accepted"
                 record.status == OrderStatus.REJECTED -> "Rejected"
-                else -> "Timed out"
+                else -> continue
             }
             content.add(card().apply {
                 add(row().apply {
@@ -433,7 +430,7 @@ internal class RiderScreen(
             screen.offer != null -> speech.offerHelp
             screen.delivery?.stage == DeliveryStage.PICKUP -> "Say “${speech.directionsExample}” or “${speech.pickupExample}”"
             screen.delivery != null -> "Say “${speech.directionsExample}” or “${speech.dropoffExample}”"
-            else -> "Say “${speech.statusExample}” for queue and delivery totals."
+            else -> "Say “${speech.statusExample}” for your delivery total."
         }
         voiceTitle?.text = title
         voiceDetail?.text = detail

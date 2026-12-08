@@ -9,7 +9,7 @@ Rider Voice is a voice-first Android rider app. It reads incoming offers aloud a
 3. On an accepted job, say **“Rider, directions”** to hear the current destination and open the maps app. Rider Voice listens in the foreground, and the delivery stays saved while maps is open. Return to Rider Voice for the next delivery action.
 4. Say **“Rider, picked up”** to move to drop-off. Say **“Rider, delivered”** and then **“confirm delivery”** to finish. The confirmation is tied to that delivery. Completed fees appear under **Today**.
 5. Use **“Rider, status”**, **“Rider, pause offers”**, **“Rider, resume”**, **“Rider, help”**, and **“Rider, end shift”** for shift controls. The app keeps one active delivery and saves it across restarts.
-6. **Orders** shows pending and recent outcomes. **Settings → Reload sample orders** appends the fixed queue when it is empty and preserves the existing history.
+6. **Orders** shows offers you accepted or rejected, with progress for accepted deliveries. **Settings → Reload sample orders** appends the fixed queue when it is empty and preserves the existing history.
 
 ## Voice controls
 

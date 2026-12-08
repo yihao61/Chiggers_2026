@@ -95,8 +95,8 @@ internal fun RiderLanguage.destinationSpeech(pickup: Boolean, address: String): 
     RiderLanguage.MALAY -> if (pickup) "Ambil pesanan di $address." else "Hantar pesanan ke $address."
 }
 
-internal fun RiderLanguage.queueSpeech(queued: Int, delivered: Int): String = when (this) {
-    RiderLanguage.ENGLISH -> "$queued orders in your queue. $delivered delivered today."
-    RiderLanguage.MANDARIN -> "还有 $queued 个待处理订单。今天已送达 $delivered 单。"
-    RiderLanguage.MALAY -> "$queued pesanan dalam giliran. $delivered selesai hari ini."
+internal fun RiderLanguage.deliverySummarySpeech(delivered: Int): String = when (this) {
+    RiderLanguage.ENGLISH -> if (delivered == 1) "You delivered one order today." else "You delivered $delivered orders today."
+    RiderLanguage.MANDARIN -> "今天已送达 $delivered 单。"
+    RiderLanguage.MALAY -> "Hari ini, $delivered pesanan selesai."
 }

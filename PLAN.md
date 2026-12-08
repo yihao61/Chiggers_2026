@@ -13,6 +13,8 @@ Owner: Codex on `zl` (rider UI, order intake and persistence, voice controls, an
 
 The debug APK assembled. An isolated Android emulator preview showed the shift home, live offer, pickup, drop-off, and confirmation screens. A delivery reopened at the saved drop-off stage and credited its $7.20 fee after confirmation. Voice validation on a physical device and Firebase integration are deferred.
 
+- [x] Codex on `zl`: Show accepted and rejected offers in rider history, and keep the pending dispatch queue internal. Debug APK build and SQLite history checks passed.
+
 ## Repository layout
 
 - [x] **Codex:** Verify the Markdown links and build instructions after moving the Android project to the repository root. All relative links resolve, and the Windows debug build and unit tests pass.

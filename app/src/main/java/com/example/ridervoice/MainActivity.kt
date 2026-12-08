@@ -29,7 +29,7 @@ import com.example.ridervoice.voice.RiderLanguage
 import com.example.ridervoice.voice.Voice
 import com.example.ridervoice.voice.VoiceStatus
 import com.example.ridervoice.voice.destinationSpeech
-import com.example.ridervoice.voice.queueSpeech
+import com.example.ridervoice.voice.deliverySummarySpeech
 import com.example.ridervoice.voice.shiftSpeech
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -114,7 +114,7 @@ class MainActivity : ComponentActivity() {
             onLanguage = ::selectLanguage,
             onTravelMode = ::selectTravelMode,
             onRefill = ::refillQueue,
-            orders = db::recentOrders
+            orders = db::orderHistory
         )
         voice = Voice(this, language, ::onRecognitionFinal) {
             voiceStatus = it
@@ -467,9 +467,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun reportStatus() {
-        val summary = db.summary()
-        val queue = language.queueSpeech(summary.queued, summary.deliveredToday)
-        say(delivery?.let { "${spokenDestination(it)} $queue" } ?: queue)
+        val summary = language.deliverySummarySpeech(db.summary().deliveredToday)
+        say(delivery?.let { "${spokenDestination(it)} $summary" } ?: summary)
     }
 
     private fun act(command: Command) {

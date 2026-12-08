@@ -47,7 +47,7 @@ data class Delivery(val order: Order, val stage: DeliveryStage) {
 }
 
 data class OrderRecord(val order: Order, val status: OrderStatus, val stage: DeliveryStage?)
-data class RiderSummary(val earnedToday: Long, val deliveredToday: Int, val queued: Int)
+data class RiderSummary(val earnedToday: Long, val deliveredToday: Int)
 
 class OrderDb(context: Context, databaseName: String = "orders.db") :
     SQLiteOpenHelper(context, databaseName, null, 2) {
@@ -169,23 +169,21 @@ class OrderDb(context: Context, databaseName: String = "orders.db") :
         return readableDatabase.rawQuery(
             """
             SELECT COALESCE(SUM(CASE WHEN delivered_at >= ? THEN fee_cents END), 0),
-                   COUNT(CASE WHEN delivered_at >= ? THEN 1 END),
-                   COUNT(CASE WHEN status = 'PENDING' THEN 1 END)
+                   COUNT(CASE WHEN delivered_at >= ? THEN 1 END)
             FROM orders
             """.trimIndent(), arrayOf(midnight, midnight)
         ).use { c ->
             c.moveToFirst()
-            RiderSummary(c.getLong(0), c.getInt(1), c.getInt(2))
+            RiderSummary(c.getLong(0), c.getInt(1))
         }
     }
 
-    fun recentOrders(): List<OrderRecord> =
+    fun orderHistory(): List<OrderRecord> =
         readableDatabase.rawQuery(
             """
             SELECT $orderColumns, status, delivery_stage FROM orders
-            ORDER BY CASE WHEN status = 'ACCEPTED' AND delivery_stage IN ('PICKUP', 'DROPOFF') THEN 0
-                          WHEN status = 'PENDING' THEN 1 ELSE 2 END,
-                     CASE WHEN status = 'PENDING' THEN id ELSE -id END
+            WHERE status IN ('ACCEPTED', 'REJECTED')
+            ORDER BY CASE WHEN delivery_stage IN ('PICKUP', 'DROPOFF') THEN 0 ELSE 1 END, id DESC
             LIMIT 50
             """.trimIndent(), null
         ).use { c ->
