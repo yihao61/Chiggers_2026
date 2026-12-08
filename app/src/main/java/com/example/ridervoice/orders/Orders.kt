@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import com.example.ridervoice.ai.Language
 import java.util.Locale
 
 // JOB: the demo orders and the database.
@@ -20,11 +21,19 @@ data class Order(
     val fee: String get() = String.format(Locale.US, "$%d.%02d", feeCents / 100, feeCents % 100)
     val km: String get() = String.format(Locale.US, "%.1f km", distanceM / 1000.0)
 
-    /** Kept short on purpose: less talking means less distraction. */
-    fun spoken(): String {
-        val cents = if (feeCents % 100 == 0) "" else " ${feeCents % 100}"
-        val kmWords = String.format(Locale.US, "%.1f", distanceM / 1000.0)
-        return "$platform order. ${feeCents / 100} dollars$cents. $kmWords kilometres. $pickup to $dropoff."
+    private fun kmValue() = String.format(Locale.US, "%.1f", distanceM / 1000.0)
+
+    /** The order read aloud in the chosen language. Kept short: less talking, less distraction. */
+    fun spoken(language: Language): String {
+        val p = language.phrases
+        val money = p.dollars(feeCents / 100, feeCents % 100)
+        return p.orderSpoken(platform, money, p.distance(kmValue()), p.route(pickup, dropoff))
+    }
+
+    /** The on-screen order block in the chosen language. */
+    fun details(language: Language): String {
+        val p = language.phrases
+        return p.orderDetails(platform, restaurant, p.route(pickup, dropoff), p.distance(kmValue()))
     }
 }
 

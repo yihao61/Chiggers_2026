@@ -8,7 +8,6 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
-import com.example.ridervoice.orders.Order
 
 // JOB: everything the rider sees. Redesign this freely, but keep the functions
 // marked "Used by MainActivity", because the rest of the app calls them.
@@ -66,18 +65,19 @@ class RiderScreen(
 
     fun showLanguage(label: String) { languageButton.text = "Language: $label" }
 
-    fun showScore(accepted: Int, rejected: Int, expired: Int, waiting: Int) {
-        score.text = "Accepted $accepted   Rejected $rejected   Timed out $expired   Waiting $waiting"
-    }
+    /** Text already built in the current language by MainActivity. */
+    fun showScore(text: String) { score.text = text }
 
-    fun showOrder(order: Order) {
-        fee.text = order.fee
-        details.text = "${order.platform} app\n${order.restaurant}\n${order.pickup} → ${order.dropoff}\n${order.km}"
+    /** detailsText is the localized order block; fee stays as the numeric amount. */
+    fun showOrder(feeText: String, detailsText: String) {
+        fee.text = feeText
+        details.text = detailsText
         setButtons(true)
     }
 
-    fun showTimeLeft(leftMs: Long, totalMs: Long) {
-        countdown.text = "${(leftMs + 999) / 1000}s to decide"
+    /** countdownText is the localized "Ns to decide" line. */
+    fun showTimeLeft(countdownText: String, leftMs: Long, totalMs: Long) {
+        countdown.text = countdownText
         bar.progress = (leftMs * 1000 / totalMs).toInt()
     }
 

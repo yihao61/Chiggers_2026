@@ -44,15 +44,19 @@ class MainActivity : Activity() {
     private var language: Language = Languages.default
     private val parser = CommandParser(language)
 
+    /** Shorthand for the current language's spoken and on-screen phrasing. */
+    private val p get() = language.phrases
+
     private val nextOrder = Runnable { showNextOrder() }
     private val tick = object : Runnable {
         override fun run() {
             val left = deadline - SystemClock.elapsedRealtime()
             if (left <= 0) {
-                decide("EXPIRED", "Time is up. Order skipped.")
+                decide("EXPIRED", p.timedOut)
                 return
             }
-            screen.showTimeLeft(left, DECISION_MS)
+            val seconds = (left + 999) / 1000
+            screen.showTimeLeft(p.secondsToDecide(seconds), left, DECISION_MS)
             handler.postDelayed(this, 250)
         }
     }
@@ -68,19 +72,19 @@ class MainActivity : Activity() {
             onShift = { toggleShift() },
             onReset = {
                 db.reset()
-                stopShift("Demo reset. Tap Start shift")
+                stopShift(p.demoReset)
             },
             onLanguage = { cycleLanguage() }
         )
         voice = Voice(this, onHeard = { understand(it) }, onInfo = { screen.showHeard(it) })
         applyLanguage(language)
-        clearOrder("Tap Start shift")
+        clearOrder(p.tapStart)
     }
 
     // ── Shift ──
 
     private fun toggleShift() {
-        if (onShift) { stopShift("Shift ended"); return }
+        if (onShift) { stopShift(p.shiftEnded); return }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
             return
@@ -91,13 +95,13 @@ class MainActivity : Activity() {
     override fun onRequestPermissionsResult(code: Int, permissions: Array<String>, results: IntArray) {
         super.onRequestPermissionsResult(code, permissions, results)
         if (results.firstOrNull() == PackageManager.PERMISSION_GRANTED) startShift()
-        else screen.showMessage("Microphone permission is needed")
+        else screen.showMessage(p.micNeeded)
     }
 
     private fun startShift() {
         onShift = true
         screen.showShift(true)
-        clearOrder("Waiting for orders...")
+        clearOrder(p.waitingForOrders)
         handler.postDelayed(nextOrder, 2_000)
     }
 
@@ -118,6 +122,9 @@ class MainActivity : Activity() {
         parser.setLanguage(lang)
         voice.setLanguage(lang)
         screen.showLanguage(lang.label)
+        // Redraw whatever is on screen so the subtitle switches language immediately.
+        showScoreboard()
+        current?.let { screen.showOrder(it.fee, it.details(language)) }
     }
 
     // ── Orders ──
@@ -125,13 +132,13 @@ class MainActivity : Activity() {
     private fun showNextOrder() {
         if (!onShift) return
         val order = db.nextPending()
-        if (order == null) { stopShift("No more orders. Tap Reset demo."); return }
+        if (order == null) { stopShift(p.noMoreOrders); return }
         current = order
         awakeUntil = 0
-        screen.showOrder(order)
-        screen.showMessage("New order")
+        screen.showOrder(order.fee, order.details(language))
+        screen.showMessage(p.newOrder)
         // The full minute starts only after the order has been read out.
-        voice.say(order.spoken()) {
+        voice.say(order.spoken(language)) {
             deadline = SystemClock.elapsedRealtime() + DECISION_MS
             handler.post(tick)
             listen()
@@ -146,20 +153,28 @@ class MainActivity : Activity() {
         voice.say(message) { if (onShift) handler.postDelayed(nextOrder, NEXT_ORDER_MS) }
     }
 
-    private fun accept() = decide("ACCEPTED", "Order accepted.")
-    private fun reject() = decide("REJECTED", "Order skipped.")
+    private fun accept() = decide("ACCEPTED", p.accepted)
+    private fun reject() = decide("REJECTED", p.skipped)
 
     private fun clearOrder(message: String) {
         current = null
         screen.clearOrder()
         screen.showMessage(message)
-        screen.showScore(db.count("ACCEPTED"), db.count("REJECTED"), db.count("EXPIRED"), db.count("PENDING"))
+        showScoreboard()
+    }
+
+    private fun showScoreboard() {
+        screen.showScore(
+            p.scoreboard(
+                db.count("ACCEPTED"), db.count("REJECTED"), db.count("EXPIRED"), db.count("PENDING")
+            )
+        )
     }
 
     // ── Understanding what was said ──
 
     private fun listen() {
-        screen.showMessage("Say \"Rider, accept\" or \"Rider, reject\"")
+        screen.showMessage(p.sayCommand)
         voice.listen()
     }
 
@@ -176,8 +191,8 @@ class MainActivity : Activity() {
 
         // The quick rules couldn't work it out, so ask the AI.
         voice.stopListening()
-        screen.showMessage("Thinking...")
-        AiInterpreter.interpret(options.first(), order) { answer ->
+        screen.showMessage(p.thinking)
+        AiInterpreter.interpret(options.first(), order, language) { answer ->
             // Ignore the answer if the rider already decided or the time ran out.
             if (current === order) act(answer)
         }
@@ -187,14 +202,14 @@ class MainActivity : Activity() {
         when (command) {
             Command.ACCEPT -> accept()
             Command.REJECT -> reject()
-            Command.REPEAT -> current?.let { voice.say(it.spoken()) { listen() } }
+            Command.REPEAT -> current?.let { voice.say(it.spoken(language)) { listen() } }
             Command.WAKE_ONLY -> {
                 awakeUntil = SystemClock.elapsedRealtime() + WAKE_MS
                 voice.beep()
-                screen.showMessage("Yes? Accept or reject?")
+                screen.showMessage(p.yesWhich)
                 voice.listen()
             }
-            Command.UNCLEAR -> voice.say("Sorry, accept or reject?") {
+            Command.UNCLEAR -> voice.say(p.askAgain) {
                 awakeUntil = SystemClock.elapsedRealtime() + WAKE_MS
                 listen()
             }
@@ -206,7 +221,7 @@ class MainActivity : Activity() {
 
     override fun onStop() {
         super.onStop()
-        if (onShift) stopShift("Paused. Tap Start shift")
+        if (onShift) stopShift(p.paused)
     }
 
     override fun onDestroy() {

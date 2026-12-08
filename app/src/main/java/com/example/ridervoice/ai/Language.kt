@@ -13,6 +13,44 @@ package com.example.ridervoice.ai
 // keep plain ASCII. Native-script forms are included as well so either transcription works.
 
 /**
+ * Everything the app says aloud or shows on screen, in one language. Kept here, next to that
+ * language's words, so switching language changes the subtitles and the spoken sentences too,
+ * each with the right grammar. Place and platform names stay as-is: they are proper nouns.
+ *
+ * The order sentence/details are built from parts so numbers and names slot in correctly:
+ * @param orderSpoken   reads the order aloud. Args: platform, dollars text, distance text, route.
+ * @param orderDetails  the on-screen order block. Args: platform, restaurant, route, distance.
+ * @param route         joins two places, e.g. "Bedok to Tampines". Args: pickup, dropoff.
+ * @param dollars       money read aloud. Args: whole dollars, cents (cents is "" when none).
+ * @param distance      distance read aloud and shown. Args: value with one decimal.
+ */
+data class Phrases(
+    val orderSpoken: (String, String, String, String) -> String,
+    val orderDetails: (String, String, String, String) -> String,
+    val route: (String, String) -> String,
+    val dollars: (Int, Int) -> String,
+    val distance: (String) -> String,
+    // Fixed lines. The ones passed to the voice must read naturally in this language.
+    val tapStart: String,
+    val waitingForOrders: String,
+    val newOrder: String,
+    val accepted: String,
+    val skipped: String,
+    val timedOut: String,
+    val sayCommand: String,
+    val thinking: String,
+    val yesWhich: String,
+    val askAgain: String,
+    val noMoreOrders: String,
+    val demoReset: String,
+    val shiftEnded: String,
+    val paused: String,
+    val micNeeded: String,
+    val secondsToDecide: (Long) -> String,
+    val scoreboard: (Int, Int, Int, Int) -> String
+)
+
+/**
  * One rider-selectable language.
  *
  * @param code         label shown on the switch button.
@@ -23,6 +61,7 @@ package com.example.ridervoice.ai
  * @param reject       words meaning "skip this order", with mishearings.
  * @param repeat       words asking to hear the order again.
  * @param negative     words that flip the meaning ("don't", "cannot"), used for "don't accept".
+ * @param phrases      everything spoken or shown, in this language.
  */
 data class Language(
     val code: String,
@@ -33,7 +72,8 @@ data class Language(
     val accept: Set<String>,
     val reject: Set<String>,
     val repeat: Set<String>,
-    val negative: Set<String>
+    val negative: Set<String>,
+    val phrases: Phrases
 ) {
     val label: String get() = "$name ($code)"
 }
@@ -51,7 +91,31 @@ object Languages {
         accept = setOf("accept", "except", "accepts", "excerpt", "yes", "yep", "yeah", "take", "ok", "okay", "confirm", "sure"),
         reject = setOf("reject", "rejects", "skip", "decline", "declined", "no", "nope", "pass", "cancel", "next"),
         repeat = setOf("repeat", "again", "pardon", "what", "say"),
-        negative = setOf("dont", "not", "cannot", "cant", "never", "wont")
+        negative = setOf("dont", "not", "cannot", "cant", "never", "wont"),
+        phrases = Phrases(
+            orderSpoken = { platform, money, dist, route -> "$platform order. $money. $dist. $route." },
+            orderDetails = { platform, restaurant, route, dist -> "$platform app\n$restaurant\n$route\n$dist" },
+            route = { from, to -> "$from to $to" },
+            dollars = { dollars, cents -> if (cents == 0) "$dollars dollars" else "$dollars dollars $cents" },
+            distance = { km -> "$km kilometres" },
+            tapStart = "Tap Start shift",
+            waitingForOrders = "Waiting for orders...",
+            newOrder = "New order",
+            accepted = "Order accepted.",
+            skipped = "Order skipped.",
+            timedOut = "Time is up. Order skipped.",
+            sayCommand = "Say \"Rider, accept\" or \"Rider, reject\"",
+            thinking = "Thinking...",
+            yesWhich = "Yes? Accept or reject?",
+            askAgain = "Sorry, accept or reject?",
+            noMoreOrders = "No more orders. Tap Reset demo.",
+            demoReset = "Demo reset. Tap Start shift",
+            shiftEnded = "Shift ended",
+            paused = "Paused. Tap Start shift",
+            micNeeded = "Microphone permission is needed",
+            secondsToDecide = { s -> "${s}s to decide" },
+            scoreboard = { a, r, e, w -> "Accepted $a   Rejected $r   Timed out $e   Waiting $w" }
+        )
     )
 
     val MANDARIN = Language(
@@ -67,7 +131,32 @@ object Languages {
         reject = setOf("拒", "拒绝", "不要", "不接", "跳过", "下一个", "取消", "ju jue", "bu yao", "tiao guo"),
         repeat = setOf("重复", "再说", "再一次", "什么", "chong fu", "zai shuo"),
         // 不 / 别 / 不能 (not / don't / cannot).
-        negative = setOf("不", "别", "不能", "bu", "bie")
+        negative = setOf("不", "别", "不能", "bu", "bie"),
+        phrases = Phrases(
+            // "Green 订单。7 块 2。3.2 公里。Bedok 到 Tampines。"
+            orderSpoken = { platform, money, dist, route -> "$platform 订单。$money。$dist。$route。" },
+            orderDetails = { platform, restaurant, route, dist -> "$platform 平台\n$restaurant\n$route\n$dist" },
+            route = { from, to -> "$from 到 $to" },
+            dollars = { dollars, cents -> if (cents == 0) "$dollars 块" else "$dollars 块 $cents" },
+            distance = { km -> "$km 公里" },
+            tapStart = "点击开始接单",
+            waitingForOrders = "正在等待订单…",
+            newOrder = "新订单",
+            accepted = "订单已接受。",
+            skipped = "订单已跳过。",
+            timedOut = "时间到，订单已跳过。",
+            sayCommand = "请说「司机，接单」或「司机，拒绝」",
+            thinking = "正在思考…",
+            yesWhich = "请问，接单还是拒绝？",
+            askAgain = "不好意思，接单还是拒绝？",
+            noMoreOrders = "没有更多订单了，点击重置。",
+            demoReset = "已重置，点击开始接单",
+            shiftEnded = "已收工",
+            paused = "已暂停，点击开始接单",
+            micNeeded = "需要麦克风权限",
+            secondsToDecide = { s -> "还有 $s 秒决定" },
+            scoreboard = { a, r, e, w -> "已接 $a   已拒 $r   超时 $e   等待 $w" }
+        )
     )
 
     val MALAY = Language(
@@ -83,7 +172,32 @@ object Languages {
         reject = setOf("tolak", "langkau", "tidak", "tak", "batal", "seterusnya", "lepas"),
         repeat = setOf("ulang", "sekali", "lagi", "apa"),
         // tidak / tak / jangan / tak boleh (not / don't / cannot).
-        negative = setOf("tidak", "tak", "jangan", "bukan")
+        negative = setOf("tidak", "tak", "jangan", "bukan"),
+        phrases = Phrases(
+            // "Pesanan Green. 7 ringgit 20. 3.2 kilometer. Bedok ke Tampines."
+            orderSpoken = { platform, money, dist, route -> "Pesanan $platform. $money. $dist. $route." },
+            orderDetails = { platform, restaurant, route, dist -> "Aplikasi $platform\n$restaurant\n$route\n$dist" },
+            route = { from, to -> "$from ke $to" },
+            dollars = { dollars, cents -> if (cents == 0) "$dollars ringgit" else "$dollars ringgit $cents" },
+            distance = { km -> "$km kilometer" },
+            tapStart = "Tekan Mula syif",
+            waitingForOrders = "Menunggu pesanan...",
+            newOrder = "Pesanan baharu",
+            accepted = "Pesanan diterima.",
+            skipped = "Pesanan dilangkau.",
+            timedOut = "Masa tamat. Pesanan dilangkau.",
+            sayCommand = "Sebut \"Pemandu, terima\" atau \"Pemandu, tolak\"",
+            thinking = "Sedang berfikir...",
+            yesWhich = "Ya? Terima atau tolak?",
+            askAgain = "Maaf, terima atau tolak?",
+            noMoreOrders = "Tiada lagi pesanan. Tekan Set semula.",
+            demoReset = "Demo ditetapkan semula. Tekan Mula syif",
+            shiftEnded = "Syif tamat",
+            paused = "Dijeda. Tekan Mula syif",
+            micNeeded = "Kebenaran mikrofon diperlukan",
+            secondsToDecide = { s -> "$s saat untuk putuskan" },
+            scoreboard = { a, r, e, w -> "Diterima $a   Ditolak $r   Tamat masa $e   Menunggu $w" }
+        )
     )
 
     val TAMIL = Language(
@@ -99,7 +213,32 @@ object Languages {
         reject = setOf("நிராகரி", "தவிர்", "வேண்டாம்", "இல்லை", "அடுத்தது", "வேணாம்", "vendam", "illai", "adutathu"),
         repeat = setOf("மீண்டும்", "திரும்ப", "என்ன", "meendum", "thirumba"),
         // இல்லை / வேண்டாம் / முடியாது (no / don't / cannot).
-        negative = setOf("இல்லை", "வேண்டாம்", "முடியாது", "illai", "vendam")
+        negative = setOf("இல்லை", "வேண்டாம்", "முடியாது", "illai", "vendam"),
+        phrases = Phrases(
+            // "Green ஆர்டர். 7 டாலர் 20. 3.2 கிலோமீட்டர். Bedok இலிருந்து Tampines."
+            orderSpoken = { platform, money, dist, route -> "$platform ஆர்டர். $money. $dist. $route." },
+            orderDetails = { platform, restaurant, route, dist -> "$platform ஆப்\n$restaurant\n$route\n$dist" },
+            route = { from, to -> "$from இலிருந்து $to" },
+            dollars = { dollars, cents -> if (cents == 0) "$dollars டாலர்" else "$dollars டாலர் $cents" },
+            distance = { km -> "$km கிலோமீட்டர்" },
+            tapStart = "ஷிப்ட் தொடங்க தட்டவும்",
+            waitingForOrders = "ஆர்டருக்காக காத்திருக்கிறது...",
+            newOrder = "புதிய ஆர்டர்",
+            accepted = "ஆர்டர் ஏற்கப்பட்டது.",
+            skipped = "ஆர்டர் தவிர்க்கப்பட்டது.",
+            timedOut = "நேரம் முடிந்தது. ஆர்டர் தவிர்க்கப்பட்டது.",
+            sayCommand = "\"டிரைவர், ஏற்று\" அல்லது \"டிரைவர், நிராகரி\" என்று சொல்லுங்கள்",
+            thinking = "யோசிக்கிறது...",
+            yesWhich = "சொல்லுங்கள்? ஏற்கவா நிராகரிக்கவா?",
+            askAgain = "மன்னிக்கவும், ஏற்கவா நிராகரிக்கவா?",
+            noMoreOrders = "வேறு ஆர்டர் இல்லை. மீட்டமை தட்டவும்.",
+            demoReset = "டெமோ மீட்டமைக்கப்பட்டது. ஷிப்ட் தொடங்க தட்டவும்",
+            shiftEnded = "ஷிப்ட் முடிந்தது",
+            paused = "இடைநிறுத்தப்பட்டது. ஷிப்ட் தொடங்க தட்டவும்",
+            micNeeded = "மைக்ரோஃபோன் அனுமதி தேவை",
+            secondsToDecide = { s -> "முடிவு செய்ய $s வினாடிகள்" },
+            scoreboard = { a, r, e, w -> "ஏற்றது $a   நிராகரித்தது $r   நேரம் முடிந்தது $e   காத்திருக்கிறது $w" }
+        )
     )
 
     /** All switchable languages, in the order the switch button cycles through them. */

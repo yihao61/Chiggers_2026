@@ -38,7 +38,7 @@ object AiInterpreter {
      * If the AI fails, takes too long or isn't sure, returns UNCLEAR so the app asks again.
      * Never guesses ACCEPT.
      */
-    fun interpret(sentence: String, order: Order, onResult: (Command) -> Unit) {
+    fun interpret(sentence: String, order: Order, language: Language, onResult: (Command) -> Unit) {
         val key = BuildConfig.GEMINI_API_KEY
         if (key.isBlank() || sentence.isBlank()) {
             main.post { onResult(Command.UNCLEAR) }
@@ -56,7 +56,7 @@ object AiInterpreter {
 
         worker.execute {
             val command = try {
-                classify(sentence, order, key)
+                classify(sentence, order, language, key)
             } catch (e: Exception) {
                 Command.UNCLEAR
             }
@@ -65,14 +65,14 @@ object AiInterpreter {
     }
 
     /** One blocking HTTPS call to Gemini. Returns a Command; any problem becomes UNCLEAR. */
-    private fun classify(sentence: String, order: Order, key: String): Command {
+    private fun classify(sentence: String, order: Order, language: Language, key: String): Command {
         val body = JSONObject().apply {
             put("system_instruction", JSONObject().apply {
                 put("parts", JSONArray().put(JSONObject().put("text", SYSTEM_PROMPT)))
             })
             put("contents", JSONArray().put(JSONObject().apply {
                 put("role", "user")
-                put("parts", JSONArray().put(JSONObject().put("text", userPrompt(sentence, order))))
+                put("parts", JSONArray().put(JSONObject().put("text", userPrompt(sentence, order, language))))
             }))
             put("generationConfig", JSONObject().apply {
                 put("temperature", 0)            // deterministic, no creativity
@@ -134,9 +134,9 @@ object AiInterpreter {
         rider clearly wants the order, because wrongly accepting costs the rider money.
     """.trimIndent()
 
-    private fun userPrompt(sentence: String, order: Order): String =
+    private fun userPrompt(sentence: String, order: Order, language: Language): String =
         """
-        Order: ${order.spoken()}
+        Order: ${order.spoken(language)}
         The rider said: "$sentence"
         Your one-word answer:
         """.trimIndent()
