@@ -3,7 +3,10 @@ package com.example.ridervoice.ai
 import com.example.ridervoice.voice.RiderLanguage
 import java.util.Locale
 
-enum class Command { ACCEPT, REJECT, REPEAT, WAKE_ONLY, UNCLEAR, NONE }
+enum class Command {
+    ACCEPT, REJECT, REPEAT, STATUS, HELP, DIRECTIONS, PAUSE, RESUME, END_SHIFT,
+    PICKED_UP, DELIVERED, CONFIRM_DELIVERY, CANCEL, WAKE_ONLY, UNCLEAR, NONE
+}
 
 data class SentenceCandidate(val text: String, val language: RiderLanguage, val intent: Command)
 
@@ -68,6 +71,35 @@ object CommandParser {
         )
     )
 
+    private val operations = mapOf(
+        RiderLanguage.ENGLISH to mapOf(
+            "status" to Command.STATUS, "help" to Command.HELP,
+            "directions" to Command.DIRECTIONS, "open maps" to Command.DIRECTIONS,
+            "pause offers" to Command.PAUSE, "resume" to Command.RESUME, "resume offers" to Command.RESUME,
+            "end shift" to Command.END_SHIFT, "picked up" to Command.PICKED_UP,
+            "order picked up" to Command.PICKED_UP, "delivered" to Command.DELIVERED,
+            "confirm delivery" to Command.CONFIRM_DELIVERY, "cancel" to Command.CANCEL
+        ),
+        RiderLanguage.MANDARIN to mapOf(
+            "查看状态" to Command.STATUS, "查看狀態" to Command.STATUS, "帮助" to Command.HELP,
+            "幫助" to Command.HELP, "导航" to Command.DIRECTIONS, "導航" to Command.DIRECTIONS,
+            "暂停接单" to Command.PAUSE, "暫停接單" to Command.PAUSE,
+            "继续接单" to Command.RESUME, "繼續接單" to Command.RESUME,
+            "结束班次" to Command.END_SHIFT, "結束班次" to Command.END_SHIFT,
+            "已取餐" to Command.PICKED_UP, "已送达" to Command.DELIVERED, "已送達" to Command.DELIVERED,
+            "确认送达" to Command.CONFIRM_DELIVERY, "確認送達" to Command.CONFIRM_DELIVERY,
+            "取消" to Command.CANCEL
+        ),
+        RiderLanguage.MALAY to mapOf(
+            "status" to Command.STATUS, "bantuan" to Command.HELP,
+            "arah" to Command.DIRECTIONS, "buka peta" to Command.DIRECTIONS,
+            "jeda pesanan" to Command.PAUSE, "sambung" to Command.RESUME,
+            "tamat syif" to Command.END_SHIFT, "sudah ambil" to Command.PICKED_UP,
+            "sudah hantar" to Command.DELIVERED, "sahkan penghantaran" to Command.CONFIRM_DELIVERY,
+            "batal" to Command.CANCEL
+        )
+    )
+
     private val words = Regex("[\\p{L}\\p{M}\\p{N}]+(?:'[\\p{L}\\p{M}\\p{N}]+)*")
     private val ignored = SpeechDecision(Command.NONE)
     private val unclear = SpeechDecision(Command.UNCLEAR)
@@ -106,6 +138,7 @@ object CommandParser {
             RiderLanguage.MANDARIN -> body.removePrefix("请").removePrefix("請")
             RiderLanguage.MALAY -> body.removePrefix("sila ").removePrefix("tolong ")
         }
+        operations.getValue(language)[command]?.let { return SpeechDecision(it) }
         return when (command) {
             in phrases.accept -> SpeechDecision(Command.ACCEPT)
             in phrases.reject -> SpeechDecision(Command.REJECT)

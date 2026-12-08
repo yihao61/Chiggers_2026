@@ -18,7 +18,9 @@ data class VoiceStatus(
     val recognitionTag: String?,
     val speechTag: String?,
     val notice: String?,
-    val recognitionBlocked: Boolean = false
+    val recognitionBlocked: Boolean = false,
+    val speaking: Boolean = false,
+    val listening: Boolean = false
 )
 
 internal interface RecognitionSession {
@@ -64,6 +66,7 @@ internal class Voice(
     private var micWanted = false
     private var notice: String? = null
     private var recognitionBlocked = false
+    private var recognitionReady = false
     private val startMic = Runnable { startListening() }
     private val tone = lazy {
         runCatching { ToneGenerator(AudioManager.STREAM_MUSIC, 80) }.getOrNull()
@@ -113,6 +116,7 @@ internal class Voice(
         cancelSpeech()
         val id = speechId.toString()
         afterSpeech = then
+        publish()
         val spoken = speechTag != null &&
             tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, id) == TextToSpeech.SUCCESS
         val timeout = Runnable {
@@ -129,10 +133,8 @@ internal class Voice(
         afterSpeech = null
         speechTimeout?.let(handler::removeCallbacks)
         speechTimeout = null
-        if (error != null) {
-            notice = error
-            publish()
-        }
+        if (error != null) notice = error
+        publish()
         next()
     }
 
@@ -149,6 +151,7 @@ internal class Voice(
     }
 
     fun listen() {
+        if (afterSpeech != null || released) return
         micWanted = true
         retry(300)
     }
@@ -157,6 +160,7 @@ internal class Voice(
         micWanted = false
         handler.removeCallbacks(startMic)
         retireRecognizer()
+        publish()
     }
 
     fun stopAll() {
@@ -177,17 +181,21 @@ internal class Voice(
     }
 
     private fun publish() {
-        if (!released) onStatus(VoiceStatus(recognitionTag, speechTag, notice, recognitionBlocked))
+        if (!released) onStatus(VoiceStatus(
+            recognitionTag, speechTag, notice, recognitionBlocked,
+            speaking = afterSpeech != null, listening = recognitionReady
+        ))
     }
 
     private fun retireRecognizer() {
         val previous = recognizer
         recognizer = null
+        recognitionReady = false
         previous?.close()
     }
 
     private fun startListening() {
-        if (!micWanted || recognizer != null) return
+        if (!micWanted || recognizer != null || afterSpeech != null || released) return
         val tag = language.localeTags[recognitionIndex]
         try {
             val attempt = openRecognizer(context)
@@ -226,6 +234,7 @@ internal class Voice(
         override fun onReadyForSpeech(params: Bundle?) {
             if (recognizer !== attempt) return
             recognitionTag = tag
+            recognitionReady = true
             recognitionBlocked = false
             notice = null
             publish()
@@ -235,6 +244,7 @@ internal class Voice(
             if (recognizer !== attempt) return
             val options = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
             retireRecognizer()
+            publish()
             if (options.isEmpty()) retry(250) else onHeard(options)
         }
 

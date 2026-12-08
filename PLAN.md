@@ -1,6 +1,17 @@
 # Rider Voice team plan
 
-The demo goal is a quick, dependable order decision. The rider can read price, route, and time remaining in one glance, hear an order, then accept, reject, or repeat it by voice. The tap controls remain available as a fallback.
+Rider Voice is built around quick order decisions and a hands-free delivery workflow. The rider can read price, route, and time remaining in one glance, hear an order, then accept, reject, or repeat it by voice. The tap controls remain available as a fallback.
+
+## Voice-first rider workflow
+
+Owner: Codex on `zl` (rider UI, order intake and persistence, voice controls, and app flow).
+
+- [x] Use hard-coded orders through the local store while Firebase is a placeholder, and preserve order and delivery history.
+- [x] Give riders a focused shift screen and an at-a-glance layout for offers and the active delivery.
+- [x] Support wake-gated shift controls, order decisions, directions, pickup, and drop-off by voice with tap fallback.
+- [x] Keep route and progress available across navigation handoffs and app restarts.
+
+The debug APK assembled. An isolated Android emulator preview showed the shift home, live offer, pickup, drop-off, and confirmation screens. A delivery reopened at the saved drop-off stage and credited its $7.20 fee after confirmation. Voice validation on a physical device and Firebase integration are deferred.
 
 ## Repository layout
 

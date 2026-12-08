@@ -2,139 +2,109 @@ package com.example.ridervoice.ui
 
 import android.app.Activity
 import android.content.res.ColorStateList
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-import android.widget.AdapterView
-import android.widget.ArrayAdapter
-import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ProgressBar
 import android.widget.ScrollView
-import android.widget.Spinner
 import android.widget.TextView
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import com.example.ridervoice.R
+import com.example.ridervoice.orders.Delivery
+import com.example.ridervoice.orders.DeliveryStage
 import com.example.ridervoice.orders.Order
-import com.example.ridervoice.orders.OrderTotals
+import com.example.ridervoice.orders.OrderRecord
+import com.example.ridervoice.orders.OrderStatus
+import com.example.ridervoice.orders.RiderSummary
+import com.example.ridervoice.orders.TravelMode
 import com.example.ridervoice.orders.formatCents
 import com.example.ridervoice.voice.RiderLanguage
 import com.example.ridervoice.voice.VoiceStatus
+import com.example.ridervoice.voice.shiftSpeech
 
-class RiderScreen(
+internal data class RiderViewState(
+    val shiftOn: Boolean,
+    val paused: Boolean,
+    val language: RiderLanguage,
+    val travelMode: TravelMode,
+    val summary: RiderSummary,
+    val offer: Order?,
+    val delivery: Delivery?,
+    val confirming: Boolean,
+    val message: String?
+)
+
+internal class RiderScreen(
     private val activity: Activity,
-    initialLanguage: RiderLanguage,
-    onLanguage: (RiderLanguage) -> Unit,
-    onAccept: () -> Unit,
-    onReject: () -> Unit,
-    onShift: () -> Unit,
-    onReset: () -> Unit
+    private val onShift: () -> Unit,
+    private val onPauseOffers: () -> Unit,
+    private val onAccept: () -> Unit,
+    private val onReject: () -> Unit,
+    private val onDirections: () -> Unit,
+    private val onAdvance: () -> Unit,
+    private val onConfirm: () -> Unit,
+    private val onCancel: () -> Unit,
+    private val onLanguage: (RiderLanguage) -> Unit,
+    private val onTravelMode: (TravelMode) -> Unit,
+    private val onRefill: () -> Unit,
+    private val orders: () -> List<OrderRecord>
 ) {
-    private val ink = Color.rgb(236, 245, 244)
-    private val muted = Color.rgb(177, 199, 196)
-    private val accent = Color.rgb(140, 245, 185)
-    private val panel = Color.rgb(24, 43, 47)
-    private val surface = Color.rgb(13, 27, 31)
+    private enum class Tab { RIDE, ORDERS, SETTINGS }
+    private enum class Icon { WAVE, ROUTE, ORDERS, SETTINGS, PIN, CHECK }
 
-    private var listeningInstruction: String? = null
-    private var recognitionBlocked = false
+    private val baseColor = Color.rgb(10, 23, 22)
+    private val surface = Color.rgb(17, 35, 33)
+    private val raised = Color.rgb(23, 47, 42)
+    private val line = Color.rgb(44, 73, 65)
+    private val ink = Color.rgb(238, 250, 244)
+    private val muted = Color.rgb(164, 190, 181)
+    private val mint = Color.rgb(111, 241, 191)
+    private val amber = Color.rgb(255, 202, 130)
+    private val dark = Color.rgb(7, 43, 32)
+    private val danger = Color.rgb(255, 176, 164)
 
-    private val status = label(22f, ink, bold = true).apply {
-        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-    }
-    private val hint = label(16f, muted)
-    private val fee = label(44f, accent, bold = true)
-    private val distance = label(19f, ink, bold = true)
-    private val source = label(16f, muted)
-    private val pickup = label(20f, ink, bold = true)
-    private val dropoff = label(20f, ink, bold = true)
-    private val countdown = label(19f, accent, bold = true)
-    private val bar = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
-        max = 1000
-        progressTintList = ColorStateList.valueOf(accent)
-        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-    }
-    private val voiceStatus = label(14f, muted)
-    private val voiceNotice = label(15f, ink)
-    private val earnings = label(24f, accent, bold = true)
-    private val score = label(15f, muted)
-    private val acceptButton = button("Accept", Color.rgb(28, 108, 69), onAccept)
-    private val rejectButton = button("Reject", Color.rgb(119, 46, 45), onReject)
-    private val shiftButton = button("Start shift", Color.rgb(38, 83, 95), onShift)
-    private val resetButton = button("Reset demo", Color.rgb(50, 66, 70), onReset)
-    private val orderCard = column().apply {
-        background = rounded(panel)
-        setPadding(dp(16), dp(14), dp(16), dp(14))
-        val config = activity.resources.configuration
-        val stackedPrice = config.fontScale >= 1.5f && config.screenWidthDp <= 360
-        if (stackedPrice) {
-            add(fee)
-            addView(pair(distance, countdown))
-        } else {
-            addView(valueRow(fee, distance))
-            add(countdown, 6)
-        }
-        add(pickup, 12)
-        add(dropoff, 5)
-        add(source, 8)
-        add(bar, 4)
+    private var state: RiderViewState? = null
+    private var tab = Tab.RIDE
+    private var micAllowed = false
+    private var voice = VoiceStatus(null, null, null)
+    private var voiceTitle: TextView? = null
+    private var voiceDetail: TextView? = null
+    private var timer: TimerDial? = null
+    private var timeMs: Long? = null
+
+    private val header = row()
+    private val content = column()
+    private val footer = column()
+    private val scroll = ScrollView(activity).apply {
+        isFillViewport = true
+        isVerticalScrollBarEnabled = false
+        addView(content, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
     }
 
     init {
-        val languagePicker = Spinner(activity, Spinner.MODE_DROPDOWN).apply {
-            id = View.generateViewId()
-            val languages = RiderLanguage.entries
-            adapter = ArrayAdapter(
-                activity, android.R.layout.simple_spinner_item, languages.map { it.label }
-            ).apply { setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
-            minimumHeight = dp(52)
-            setSelection(languages.indexOf(initialLanguage))
-            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                override fun onItemSelected(parent: AdapterView<*>, view: View?, position: Int, id: Long) {
-                    onLanguage(languages[position])
-                }
-
-                override fun onNothingSelected(parent: AdapterView<*>) = Unit
-            }
-        }
-
-        val content = column().apply {
-            setPadding(dp(18), dp(12), dp(18), dp(18))
-            add(label(18f, accent, bold = true).apply { text = "Rider Voice" })
-            add(status, 10)
-            add(orderCard, 12)
-            add(hint, 8)
-            add(label(16f, ink, bold = true).apply {
-                text = "Voice language"
-                labelFor = languagePicker.id
-            }, 14)
-            add(languagePicker)
-            add(voiceStatus)
-            add(voiceNotice, 4)
-            add(pair(resetButton, shiftButton), 10)
-            add(earnings, 14)
-            add(score, 4)
-        }
-        val scroll = ScrollView(activity).apply {
-            isFillViewport = true
-            clipToPadding = false
-            addView(content)
-        }
-        val decisions = pair(rejectButton, acceptButton).apply {
-            setBackgroundColor(surface)
-            setPadding(dp(18), dp(4), dp(18), dp(8))
+        WindowCompat.setDecorFitsSystemWindows(activity.window, false)
+        WindowCompat.getInsetsController(activity.window, activity.window.decorView).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
         }
         val root = column().apply {
-            setBackgroundColor(surface)
+            setBackgroundColor(baseColor)
+            addView(header, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-            add(decisions)
+            addView(footer, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
-        WindowCompat.setDecorFitsSystemWindows(activity.window, false)
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
             val safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
@@ -144,123 +114,519 @@ class RiderScreen(
         ViewCompat.requestApplyInsets(root)
     }
 
-    fun showMessage(text: String, instruction: String = "") {
-        listeningInstruction = null
-        renderMessage(text, instruction)
-    }
-
-    fun showListening(instruction: String) {
-        listeningInstruction = instruction
-        renderListening()
-    }
-
-    private fun renderListening() {
-        val instruction = listeningInstruction ?: return
-        if (recognitionBlocked) renderMessage("Voice input unavailable", "")
-        else renderMessage("Listening", instruction)
-    }
-
-    private fun renderMessage(text: String, instruction: String) {
-        if (status.text.toString() != text) status.text = text
-        hint.text = instruction
-        hint.visibility = if (instruction.isEmpty()) View.GONE else View.VISIBLE
+    fun render(next: RiderViewState) {
+        val previous = state
+        state = next
+        if (previous?.offer?.id != next.offer?.id) timeMs = null
+        val changedWork = previous?.offer?.id != next.offer?.id ||
+            previous?.delivery?.order?.id != next.delivery?.order?.id ||
+            previous?.delivery?.stage != next.delivery?.stage || previous?.shiftOn != next.shiftOn
+        if (changedWork) tab = Tab.RIDE
+        draw()
+        if (changedWork) scroll.scrollTo(0, 0)
     }
 
     fun showVoice(status: VoiceStatus, microphoneAllowed: Boolean) {
-        recognitionBlocked = status.recognitionBlocked
-        renderListening()
-        val listening = when {
-            !microphoneAllowed -> "Microphone off"
-            recognitionBlocked -> "Mic unavailable"
-            status.recognitionTag != null -> "Mic ${status.recognitionTag}"
-            else -> "Mic on standby"
-        }
-        val speaking = status.speechTag?.let { "Speech $it" } ?: "Speech unavailable"
-        voiceStatus.text = "$listening · $speaking"
-        voiceNotice.text = status.notice.orEmpty()
-        voiceNotice.visibility = if (status.notice == null) View.GONE else View.VISIBLE
-    }
-
-    fun showShift(on: Boolean) {
-        shiftButton.text = if (on) "End shift" else "Start shift"
-    }
-
-    fun showScore(totals: OrderTotals) {
-        earnings.text = "Earned ${formatCents(totals.earnedCents)}"
-        score.text = "Accepted ${totals.accepted} · Rejected ${totals.rejected}\n" +
-            "Timed out ${totals.expired} · Pending ${totals.pending}"
-    }
-
-    fun showOrder(order: Order) {
-        orderCard.visibility = View.VISIBLE
-        fee.text = order.fee
-        distance.text = order.km
-        source.text = "${order.platform} · ${order.restaurant}"
-        pickup.text = "Pickup  ${order.pickup}"
-        dropoff.text = "Drop-off  ${order.dropoff}"
-        countdown.text = "Timer starts after audio"
-        bar.progress = 0
-        setButtons(true)
+        voice = status
+        micAllowed = microphoneAllowed
+        refreshVoice()
     }
 
     fun showTimeLeft(leftMs: Long, totalMs: Long) {
-        val text = "${(leftMs + 999) / 1000}s to decide"
-        if (countdown.text.toString() != text) {
-            countdown.text = text
-            bar.progress = (leftMs * 1000 / totalMs).toInt()
+        timeMs = leftMs
+        timer?.show(leftMs, totalMs)
+    }
+
+    private fun draw() {
+        val screen = state ?: return
+        header.removeAllViews()
+        content.removeAllViews()
+        footer.removeAllViews()
+        timer = null
+        voiceTitle = null
+        voiceDetail = null
+        content.setPadding(dp(20), dp(8), dp(20), dp(20))
+        drawHeader(screen)
+        when (tab) {
+            Tab.RIDE -> when {
+                screen.offer != null -> drawOffer(screen, screen.offer)
+                screen.delivery != null && screen.shiftOn -> drawDelivery(screen, screen.delivery)
+                else -> drawHome(screen)
+            }
+            Tab.ORDERS -> drawOrders()
+            Tab.SETTINGS -> drawSettings(screen)
+        }
+        drawFooter(screen)
+        refreshVoice()
+    }
+
+    private fun drawHeader(screen: RiderViewState) {
+        header.setPadding(dp(20), dp(12), dp(20), dp(14))
+        addIcon(header, Icon.WAVE, dark, mint, 36)
+        header.addView(text("Rider Voice", 21, ink, true), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply {
+            marginStart = dp(10)
+        })
+        val stateText = when {
+            !screen.shiftOn -> "Off shift"
+            screen.paused -> "Offers paused"
+            else -> "On shift"
+        }
+        val stateColor = if (screen.shiftOn && !screen.paused) mint else muted
+        header.addView(pill(stateText, stateColor))
+    }
+
+    private fun drawHome(screen: RiderViewState) {
+        if (!screen.shiftOn) {
+            val resume = screen.delivery != null
+            content.add(hero(
+                if (resume) "Resume your\ndelivery" else "Ready to\nride?",
+                if (resume) "Your progress is saved." else "Orders read aloud. Decisions by voice."
+            ))
+            content.add(button(if (resume) "Resume shift" else "Start shift", primary = true, action = onShift), 12)
+        } else {
+            val (title, details) = when {
+                screen.paused -> "Offers paused" to "Your queue is saved."
+                screen.summary.queued == 0 -> "Queue clear" to "Reload sample orders in Settings."
+                else -> "Waiting for orders" to "The next offer will be read aloud."
+            }
+            content.add(card(raised).apply {
+                addIcon(this, Icon.WAVE, mint, surface, 46)
+                add(text(title, 29, ink, true), 14)
+                add(text(details, 15, muted), 6)
+            })
+        }
+
+        screen.message?.let { content.add(text(it, 15, mint, true), 13) }
+        content.add(text("Today", 18, ink, true), 22)
+        content.add(row().apply {
+            weighted(this, metric("Earned", formatCents(screen.summary.earnedToday), mint))
+            weighted(this, metric("Delivered", screen.summary.deliveredToday.toString()), gap = 8)
+            weighted(this, metric("In queue", screen.summary.queued.toString()), gap = 8)
+        }, 9)
+        content.add(voiceCard(), 14)
+        if (screen.shiftOn) {
+            content.add(row().apply {
+                weighted(this, button(if (screen.paused) "Resume offers" else "Pause offers", action = onPauseOffers))
+                weighted(this, button("End shift", action = onShift), 8)
+            }, 12)
         }
     }
 
-    fun clearOrder() {
-        orderCard.visibility = View.GONE
-        setButtons(false)
+    private fun hero(title: String, detail: String): View = FrameLayout(activity).apply {
+        val scale = activity.resources.configuration.fontScale
+        val height = 208 + ((scale - 1f).coerceAtLeast(0f) * 82).toInt()
+        layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, dp(height))
+        background = rounded(surface, 24)
+        clipToOutline = true
+        addView(ImageView(activity).apply {
+            setImageResource(R.drawable.rider_shift_hero)
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        addView(View(activity).apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.argb(235, 7, 23, 23), Color.argb(150, 7, 23, 23), Color.TRANSPARENT)
+            )
+        }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        addView(column().apply {
+            setPadding(dp(20), dp(28), dp(60), dp(26))
+            gravity = Gravity.CENTER_VERTICAL
+            add(text(title, 35, ink, true))
+            add(text(detail, 15, muted), 9)
+        }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
     }
 
-    private fun setButtons(on: Boolean) {
-        listOf(acceptButton, rejectButton).forEach {
-            it.isEnabled = on
-            it.alpha = if (on) 1f else 0.45f
+    private fun drawOffer(screen: RiderViewState, order: Order) {
+        content.add(text("Incoming order", 28, ink, true))
+        content.add(card().apply {
+            add(row().apply {
+                weighted(this, column().apply {
+                    add(text("Delivery fee", 14, muted))
+                    add(text(order.fee, 42, mint, true), 2)
+                    add(text("${order.km} total", 16, ink, true), 2)
+                })
+                val dial = TimerDial()
+                timer = dial
+                addView(dial, LinearLayout.LayoutParams(dp(72), dp(72)).apply { marginStart = dp(12) })
+                dial.show(timeMs, 60_000)
+            })
+            add(divider(), 16)
+            add(routeStop("Pickup", order.pickup, order.restaurant, mint), 14)
+            add(routeStop("Drop-off", order.dropoff, "", amber), 17)
+        }, 14)
+        screen.message?.let { content.add(text(it, 15, amber, true), 12) }
+        content.add(voiceCard(), 14)
+    }
+
+    private fun drawDelivery(screen: RiderViewState, delivery: Delivery) {
+        val pickup = delivery.stage == DeliveryStage.PICKUP
+        content.add(text(if (screen.confirming) "Confirm drop-off" else "Active delivery", 28, ink, true))
+        content.add(card().apply {
+            add(row().apply {
+                weighted(this, pill(if (pickup) "Pickup" else "Picked up", mint, if (pickup) raised else surface))
+                weighted(this, pill("Drop-off", if (pickup) muted else mint, if (pickup) surface else raised), 8)
+            })
+            add(divider(), 16)
+            add(text(if (screen.confirming) "Delivered to" else if (pickup) "Head to pickup" else "Head to drop-off", 15, mint, true), 16)
+            add(text(delivery.destination, 34, ink, true), 4)
+            if (pickup) add(text(delivery.order.restaurant, 17, muted), 5)
+            add(routeStop(if (pickup) "Then drop off" else "Picked up from",
+                if (pickup) delivery.order.dropoff else delivery.order.pickup, "", if (pickup) amber else muted), 20)
+            add(divider(), 16)
+            add(row().apply {
+                weighted(this, metric("Delivery fee", delivery.order.fee, mint))
+                weighted(this, metric("Route distance", delivery.order.km), 8)
+            }, 12)
+        }, 14)
+        screen.message?.let { content.add(text(it, 15, amber, true), 12) }
+        content.add(voiceCard(), 14)
+        if (!screen.confirming) content.add(button("End shift", action = onShift), 12)
+    }
+
+    private fun drawOrders() {
+        content.add(text("Orders", 28, ink, true))
+        val records = orders()
+        if (records.isEmpty()) {
+            content.add(card().apply { add(text("No orders yet", 17, ink, true)) }, 14)
+            return
         }
+        for (record in records) {
+            val order = record.order
+            val label = when {
+                record.stage == DeliveryStage.DELIVERED -> "Delivered"
+                record.stage == DeliveryStage.PICKUP -> "Pickup due"
+                record.stage == DeliveryStage.DROPOFF -> "Drop-off due"
+                record.status == OrderStatus.PENDING -> "Queued"
+                record.status == OrderStatus.ACCEPTED -> "Accepted"
+                record.status == OrderStatus.REJECTED -> "Rejected"
+                else -> "Timed out"
+            }
+            content.add(card().apply {
+                add(row().apply {
+                    weighted(this, text(order.restaurant, 17, ink, true))
+                    addView(text(order.fee, 17, mint, true))
+                })
+                add(text("${order.pickup} → ${order.dropoff}", 15, muted), 5)
+                add(text(label, 13, if (record.stage != null) mint else muted, true), 7)
+            }, 10)
+        }
+    }
+
+    private fun drawSettings(screen: RiderViewState) {
+        content.add(text("Settings", 28, ink, true))
+        content.add(text("Voice language", 18, ink, true), 17)
+        for (language in RiderLanguage.entries) {
+            content.add(row().apply {
+                setPadding(dp(16), dp(10), dp(16), dp(10))
+                minimumHeight = dp(54)
+                val selected = language == screen.language
+                background = touchBackground(if (selected) raised else surface, 14)
+                weighted(this, text(language.label, 16, if (selected) mint else ink, true))
+                if (selected) addIcon(this, Icon.CHECK, mint, null, 26)
+                isSelected = selected
+                setOnClickListener { onLanguage(language) }
+            }, 7)
+        }
+        content.add(text("Directions mode", 18, ink, true), 17)
+        content.add(row().apply {
+            weighted(this, button(TravelMode.BICYCLE.label, primary = screen.travelMode == TravelMode.BICYCLE) {
+                onTravelMode(TravelMode.BICYCLE)
+            })
+            weighted(this, button(TravelMode.MOTORBIKE.label, primary = screen.travelMode == TravelMode.MOTORBIKE) {
+                onTravelMode(TravelMode.MOTORBIKE)
+            }, 8)
+        }, 8)
+        content.add(voiceCard(), 15)
+        content.add(card().apply {
+            add(text("Order source", 18, ink, true))
+            add(text("Local sample queue", 15, muted), 4)
+            add(button("Reload sample orders", action = onRefill), 11)
+        }, 15)
+        screen.message?.let { content.add(text(it, 15, mint, true), 11) }
+    }
+
+    private fun drawFooter(screen: RiderViewState) {
+        footer.setPadding(dp(20), dp(8), dp(20), dp(12))
+        when {
+            tab == Tab.RIDE && screen.offer != null -> footer.add(row().apply {
+                weighted(this, button("Reject", color = danger, action = onReject))
+                weighted(this, button("Accept", primary = true, action = onAccept), 10)
+            })
+            tab == Tab.RIDE && screen.shiftOn && screen.delivery != null -> footer.add(row().apply {
+                if (screen.confirming) {
+                    weighted(this, button("Cancel", action = onCancel))
+                    weighted(this, button("Confirm", primary = true, action = onConfirm), 10)
+                } else {
+                    weighted(this, button("Directions", action = onDirections))
+                    weighted(this, button(
+                        if (screen.delivery.stage == DeliveryStage.PICKUP) "Picked up" else "Delivered",
+                        primary = true, action = onAdvance
+                    ), 10)
+                }
+            })
+            else -> footer.add(row().apply {
+                background = rounded(surface, 20, line)
+                setPadding(dp(6), dp(5), dp(6), dp(5))
+                weighted(this, navItem(Tab.RIDE, Icon.ROUTE, "Ride"))
+                weighted(this, navItem(Tab.ORDERS, Icon.ORDERS, "Orders"), 4)
+                weighted(this, navItem(Tab.SETTINGS, Icon.SETTINGS, "Settings"), 4)
+            })
+        }
+    }
+
+    private fun navItem(destination: Tab, icon: Icon, label: String) = column().apply {
+        val selected = tab == destination
+        val tint = if (selected) mint else muted
+        gravity = Gravity.CENTER
+        minimumHeight = dp(58)
+        setPadding(dp(4), dp(4), dp(4), dp(4))
+        background = touchBackground(if (selected) raised else surface, 15)
+        addIcon(this, icon, tint, null, 23)
+        add(text(label, 13, tint, true).apply { gravity = Gravity.CENTER }, 3)
+        contentDescription = label
+        isSelected = selected
+        setOnClickListener {
+            if (tab != destination) {
+                tab = destination
+                draw()
+                scroll.scrollTo(0, 0)
+            }
+        }
+    }
+
+    private fun voiceCard() = row().apply {
+        background = rounded(surface, 18, line)
+        setPadding(dp(14), dp(13), dp(14), dp(13))
+        addIcon(this, Icon.WAVE, mint, raised, 42)
+        val details = column().apply {
+            voiceTitle = text("", 16, ink, true)
+            voiceDetail = text("", 14, muted)
+            add(checkNotNull(voiceTitle))
+            add(checkNotNull(voiceDetail), 3)
+        }
+        weighted(this, details, 12)
+    }
+
+    private fun refreshVoice() {
+        val screen = state ?: return
+        val speech = screen.language.shiftSpeech
+        val title = when {
+            !micAllowed -> "Microphone off"
+            !screen.shiftOn -> "Voice standby"
+            voice.speaking -> "Reading aloud"
+            voice.recognitionBlocked -> "Voice input unavailable"
+            voice.listening -> "Listening"
+            else -> "Voice controls ready"
+        }
+        val detail = when {
+            tab == Tab.SETTINGS -> listOfNotNull(
+                voice.recognitionTag?.let { "Mic $it" },
+                voice.speechTag?.let { "Playback $it" },
+                voice.notice
+            ).joinToString(" · ").ifBlank { screen.language.label }
+            screen.shiftOn && micAllowed && voice.speaking -> "Microphone paused during playback."
+            !micAllowed -> "Tap controls are available."
+            !screen.shiftOn -> screen.language.label + " · Starts with your shift"
+            voice.recognitionBlocked -> voice.notice ?: "Use the tap controls."
+            screen.confirming -> speech.confirmDropoff
+            screen.offer != null -> speech.offerHelp
+            screen.delivery?.stage == DeliveryStage.PICKUP -> "Say “${speech.directionsExample}” or “${speech.pickupExample}”"
+            screen.delivery != null -> "Say “${speech.directionsExample}” or “${speech.dropoffExample}”"
+            else -> "Say “${speech.statusExample}” for queue and delivery totals."
+        }
+        voiceTitle?.text = title
+        voiceDetail?.text = detail
+    }
+
+    private fun routeStop(label: String, address: String, extra: String, tint: Int) = row().apply {
+        gravity = Gravity.TOP
+        addIcon(this, Icon.PIN, tint, raised, 32)
+        weighted(this, column().apply {
+            add(text(label, 13, muted, true))
+            add(text(address, 21, ink, true), 2)
+            if (extra.isNotEmpty()) add(text(extra, 14, muted), 3)
+        }, 11)
+    }
+
+    private fun metric(label: String, value: String, tint: Int = ink) = column().apply {
+        background = rounded(raised, 15)
+        setPadding(dp(11), dp(10), dp(11), dp(10))
+        add(text(value, 20, tint, true))
+        add(text(label, 12, muted), 4)
+    }
+
+    private fun pill(label: String, tint: Int, fill: Int = raised) = text(label, 13, tint, true).apply {
+        gravity = Gravity.CENTER
+        background = rounded(fill, 20)
+        setPadding(dp(12), dp(6), dp(12), dp(6))
+    }
+
+    private fun card(fill: Int = surface) = column().apply {
+        background = rounded(fill, 22, line)
+        setPadding(dp(17), dp(16), dp(17), dp(16))
+    }
+
+    private fun button(
+        label: String, primary: Boolean = false,
+        color: Int = if (primary) dark else ink, action: () -> Unit
+    ) = text(label, 17, color, true).apply {
+        gravity = Gravity.CENTER
+        background = touchBackground(if (primary) mint else raised, 15)
+        minimumHeight = dp(58)
+        setPadding(dp(10), dp(10), dp(10), dp(10))
+        accessibilityClassNameCompat()
+        setOnClickListener { action() }
+    }
+
+    private fun TextView.accessibilityClassNameCompat() {
+        accessibilityDelegate = object : View.AccessibilityDelegate() {
+            override fun onInitializeAccessibilityNodeInfo(
+                host: View,
+                info: android.view.accessibility.AccessibilityNodeInfo
+            ) {
+                super.onInitializeAccessibilityNodeInfo(host, info)
+                info.className = android.widget.Button::class.java.name
+            }
+        }
+    }
+
+    private fun divider() = View(activity).apply {
+        setBackgroundColor(line)
+        layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, dp(1))
     }
 
     private fun dp(value: Int) = (value * activity.resources.displayMetrics.density + 0.5f).toInt()
 
-    private fun label(size: Float, color: Int, bold: Boolean = false) = TextView(activity).apply {
-        textSize = size
+    private fun text(value: String, size: Int, color: Int, bold: Boolean = false) = TextView(activity).apply {
+        text = value
+        textSize = size.toFloat()
         setTextColor(color)
-        if (bold) setTypeface(typeface, Typeface.BOLD)
+        if (bold) typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     }
 
-    private fun rounded(color: Int) = GradientDrawable().apply {
+    private fun rounded(color: Int, radius: Int, stroke: Int? = null) = GradientDrawable().apply {
         setColor(color)
-        cornerRadius = dp(16).toFloat()
+        cornerRadius = dp(radius).toFloat()
+        if (stroke != null) setStroke(dp(1), stroke)
     }
 
-    private fun button(text: String, color: Int, action: () -> Unit) = Button(activity).apply {
-        this.text = text
-        isAllCaps = false
-        textSize = 18f
-        setTextColor(Color.WHITE)
-        backgroundTintList = ColorStateList.valueOf(color)
-        minHeight = dp(56)
-        setOnClickListener { action() }
+    private fun touchBackground(color: Int, radius: Int) =
+        RippleDrawable(ColorStateList.valueOf(Color.argb(35, 255, 255, 255)), rounded(color, radius), null)
+
+    private fun row() = LinearLayout(activity).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
     }
 
     private fun column() = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
 
     private fun LinearLayout.add(view: View, top: Int = 0) {
-        addView(view, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(top) })
+        val height = view.layoutParams?.height ?: WRAP_CONTENT
+        addView(view, LinearLayout.LayoutParams(MATCH_PARENT, height).apply { topMargin = dp(top) })
     }
 
-    private fun valueRow(first: View, second: View) = LinearLayout(activity).apply {
-        gravity = Gravity.CENTER_VERTICAL
-        addView(first, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
-        addView(second, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+    private fun weighted(parent: LinearLayout, view: View, gap: Int = 0) {
+        parent.addView(view, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(gap) })
     }
 
-    private fun pair(first: View, second: View) = LinearLayout(activity).apply {
-        gravity = Gravity.CENTER_VERTICAL
-        addView(first, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = dp(5) })
-        addView(second, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(5) })
+    private fun addIcon(parent: LinearLayout, icon: Icon, tint: Int, fill: Int?, size: Int) {
+        val glyph = Glyph(icon, tint)
+        if (fill != null) glyph.background = rounded(fill, size / 3)
+        parent.addView(glyph, LinearLayout.LayoutParams(dp(size), dp(size)))
+    }
+
+    private inner class Glyph(private val icon: Icon, tint: Int) : View(activity) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = tint
+            strokeWidth = 1.7f
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            style = Paint.Style.STROKE
+        }
+
+        init { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO }
+
+        override fun onDraw(canvas: Canvas) {
+            val size = minOf(width, height) * 0.65f
+            canvas.save()
+            canvas.translate((width - size) / 2f, (height - size) / 2f)
+            canvas.scale(size / 24, size / 24)
+            when (icon) {
+                Icon.WAVE -> {
+                    canvas.drawLine(3f, 10f, 3f, 14f, paint)
+                    canvas.drawLine(7.5f, 6.5f, 7.5f, 17.5f, paint)
+                    canvas.drawLine(12f, 3f, 12f, 21f, paint)
+                    canvas.drawLine(16.5f, 7.5f, 16.5f, 16.5f, paint)
+                    canvas.drawLine(21f, 10.5f, 21f, 13.5f, paint)
+                }
+                Icon.ROUTE -> {
+                    canvas.drawLine(6f, 16f, 17f, 7f, paint)
+                    canvas.drawLine(12f, 7f, 17f, 7f, paint)
+                    canvas.drawLine(17f, 7f, 17f, 12f, paint)
+                    canvas.drawCircle(5f, 17f, 2f, paint)
+                }
+                Icon.ORDERS -> {
+                    canvas.drawRoundRect(5f, 3f, 19f, 21f, 2f, 2f, paint)
+                    for (y in listOf(8f, 12f, 16f)) canvas.drawLine(8f, y, 16f, y, paint)
+                }
+                Icon.SETTINGS -> {
+                    canvas.drawLine(3f, 7f, 21f, 7f, paint)
+                    canvas.drawLine(3f, 17f, 21f, 17f, paint)
+                    canvas.drawLine(8f, 4f, 8f, 10f, paint)
+                    canvas.drawLine(16f, 14f, 16f, 20f, paint)
+                }
+                Icon.PIN -> {
+                    canvas.drawCircle(12f, 10f, 4.3f, paint)
+                    canvas.drawLine(12f, 14.3f, 12f, 20f, paint)
+                }
+                Icon.CHECK -> {
+                    canvas.drawLine(5f, 12f, 10f, 17f, paint)
+                    canvas.drawLine(10f, 17f, 19f, 8f, paint)
+                }
+            }
+            canvas.restore()
+        }
+    }
+
+    private inner class TimerDial : View(activity) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val arc = RectF()
+        init { contentDescription = "Timer starts after the announcement" }
+
+        private var remaining: Long? = null
+        private var total = 60_000L
+
+        fun show(left: Long?, max: Long) {
+            if (remaining == left && total == max) return
+            remaining = left
+            total = max
+            contentDescription = left?.let { "${(it + 999) / 1000} seconds to decide" }
+                ?: "Timer starts after the announcement"
+            invalidate()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val left = remaining
+            val tint = if (left != null && left <= 15_000) amber else mint
+            val inset = dp(5).toFloat()
+            arc.set(inset, inset, width - inset, height - inset)
+            paint.style = Paint.Style.STROKE
+            paint.strokeCap = Paint.Cap.ROUND
+            paint.strokeWidth = dp(4).toFloat()
+            paint.color = line
+            canvas.drawOval(arc, paint)
+            if (left != null) {
+                paint.color = tint
+                canvas.drawArc(arc, -90f, 360f * left.toFloat() / total, false, paint)
+            }
+            paint.style = Paint.Style.FILL
+            paint.color = tint
+            paint.textAlign = Paint.Align.CENTER
+            paint.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            paint.textSize = dp(23).toFloat()
+            canvas.drawText(left?.let { "${(it + 999) / 1000}s" } ?: "–", width / 2f,
+                height / 2f - (paint.ascent() + paint.descent()) / 2f, paint)
+        }
     }
 }

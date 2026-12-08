@@ -1,47 +1,38 @@
-# HackRift 2026 · Rider Voice
+# Rider Voice
 
-Rider Voice is an Android demo for delivery riders. It announces the fee, distance, pickup, and drop-off for each demo order. Riders can accept, reject, or repeat the order by voice, or tap Accept or Reject.
+Rider Voice is a voice-first Android rider app. It reads incoming offers aloud and guides the rider from acceptance to pickup and drop-off. Orders currently come from a small fixed local queue. A dispatcher or Firebase can supply the queue later.
 
-- [Team plan and verification checklist](PLAN.md)
-- [Collaboration instructions](AGENTS.md)
+## Ride flow
 
-## Run the demo
+1. In **Settings**, choose a voice language and bicycle or motorbike directions. Tap **Start shift** and grant microphone access to enable voice. The decision controls also work with microphone access off.
+2. The app reads the offer and starts its 60-second decision timer. Say **“Rider, accept”**, **“Rider, reject”**, or **“Rider, repeat”**. A repeat keeps the original deadline.
+3. On an accepted job, say **“Rider, directions”** to hear the current destination and open the maps app. Rider Voice listens in the foreground, and the delivery stays saved while maps is open. Return to Rider Voice for the next delivery action.
+4. Say **“Rider, picked up”** to move to drop-off. Say **“Rider, delivered”** and then **“confirm delivery”** to finish. The confirmation is tied to that delivery. Completed fees appear under **Today**.
+5. Use **“Rider, status”**, **“Rider, pause offers”**, **“Rider, resume”**, **“Rider, help”**, and **“Rider, end shift”** for shift controls. The app keeps one active delivery and saves it across restarts.
+6. **Orders** shows pending and recent outcomes. **Settings → Reload sample orders** appends the fixed queue when it is empty and preserves the existing history.
 
-1. Choose a voice language, tap **Start shift**, and grant microphone access for voice commands. If you decline, you can still use the decision buttons.
-2. The app announces the order and then starts a 60-second decision timer. You can also tap during the announcement. **Repeat** replays the announcement while the original timer keeps running.
-3. Use a wake word followed by a command, or say the wake word alone, wait for the beep, and give the command within eight seconds. The app shows the recognition and playback locales when they are available.
-4. Accepted fees appear under **Earned**. Accepted, rejected, and timed-out orders survive app restarts. Leaving the app ends the shift and leaves an undecided order pending. **Reset demo** clears the history and restores eight sample orders. Installations upgraded from the original demo keep their five original orders and outcomes until reset.
+## Voice controls
 
-## Voice phrases
-
-| Language | Primary locale → fallback | Wake word | Accept | Reject | Repeat |
-| --- | --- | --- | --- | --- | --- |
-| English | en-SG → en-US | Rider | accept | reject | repeat |
-| Mandarin | zh-CN → zh-TW | 骑手 / 騎手 | 接单 / 接單 | 拒单 / 拒單 | 再说一遍 / 再說一遍 |
-| Malay | ms-MY → ms-SG | Rider or penunggang | terima | tolak | ulang |
-
-English also recognizes “Rider, except” as an accept. Everyday phrases such as “Rider, take your time,” “骑手，今天接单很忙,” and “Rider, terima kasih” leave the order pending. The app asks for a fresh command when final recognition alternatives disagree. The Mandarin and Malay phrases are ready for fluent-speaker review.
-
-The optional sentence-classifier interface is a local placeholder. It returns an unclear result so the rider can try a direct command. Direct voice commands run on the local parser, and tap decisions work independently of speech services.
-
-## Code map
-
-| Area | Source | Responsibility |
+| Language | Wake word | Example actions |
 | --- | --- | --- |
-| App flow | [MainActivity.kt](app/src/main/java/com/example/ridervoice/MainActivity.kt) | Owns the active order, timer, wake window, and final outcomes |
-| Rider UI | [RiderScreen.kt](app/src/main/java/com/example/ridervoice/ui/RiderScreen.kt) | Shows the order, language, voice status, decision controls, and earnings |
-| Language definitions | [RiderLanguage.kt](app/src/main/java/com/example/ridervoice/voice/RiderLanguage.kt) | Locales, labels, and spoken prompts |
-| Local commands | [CommandParser.kt](app/src/main/java/com/example/ridervoice/ai/CommandParser.kt) | Matches complete phrases and checks final recognition alternatives |
-| Sentence fallback | [AiInterpreter.kt](app/src/main/java/com/example/ridervoice/ai/AiInterpreter.kt) | Provider placeholder, bounded requests, and result validation |
-| Voice | [Voice.kt](app/src/main/java/com/example/ridervoice/voice/Voice.kt) | Speech playback, recognizer sessions, fallback, and wake beep |
-| Demo orders | [Orders.kt](app/src/main/java/com/example/ridervoice/orders/Orders.kt) | Sample routes, SQLite outcomes, and accepted-only earnings |
+| English | Rider | accept, reject, repeat, directions, picked up, delivered, confirm delivery |
+| Mandarin | 骑手 / 騎手 | 接单, 拒单, 再说一遍, 导航, 已取餐, 已送达, 确认送达 |
+| Malay | Rider or penunggang | terima, tolak, ulang, arah, sudah ambil, sudah hantar, sahkan penghantaran |
 
-## Build and test
+You can say the wake word alone, wait for the beep, then give the command within eight seconds. The app uses the phone’s speech service and listens only during a foreground shift. The sentence-classifier interface and Firebase remain placeholders.
 
-Open the repository root in Android Studio and run the app configuration. The project targets Android SDK 36 with compile SDK 36.1, supports Android API 24 and up, and requests JDK 21 for the Gradle daemon. For command-line builds, set `ANDROID_HOME` or set `sdk.dir` in the root `local.properties`.
+## Build
+
+Open the repository root in Android Studio and run the app configuration. For a debug APK from PowerShell:
 
 ```powershell
-.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest
+.\gradlew.bat :app:assembleDebug
 ```
 
-On macOS or Linux, run `sh ./gradlew :app:assembleDebug :app:testDebugUnitTest`. With a test device or emulator connected, run `:app:connectedDebugAndroidTest` through the same wrapper. The instrumentation uses synthetic recognition results and an isolated order database. To verify actual speech recognition, playback, the wake beep, headset routing, background noise, and phrase pronunciation, use a physical phone and follow the demo checklist. [Demo verification](PLAN.md#demo-verification)
+The app uses native Android Views. MainActivity owns decisions and the shift lifecycle. OrderDb stores offers and delivery progress in SQLite, Voice manages speech sessions, and CommandParser handles local commands. The current work and deferred checks are in the team plan. [PLAN.md](PLAN.md)
+
+## Shift home artwork
+
+The hero photo was created with built-in ImageGen. [Rider hero asset](app/src/main/res/drawable-nodpi/rider_shift_hero.png)
+
+> Use case: photorealistic-natural. Asset type: wide landscape hero photo for an Android delivery-rider shift home screen. Candid editorial photograph of one Singapore food courier on a small black electric delivery moped, from behind and a little to the side, wearing a neutral helmet and dark sea-green jacket, compact matte-black delivery box. Rider is on the right third of the frame, parked safely at a quiet Singapore shophouse side street at blue hour, looking ahead. Real urban Singapore, muted teal and charcoal shadows, warm amber storefront spill and soft bokeh, dry asphalt, contemporary documentary photography with natural texture. Horizontally spacious, designed to center-crop to a very wide 2.3:1 card; keep helmet, jacket, and box inside the central height. Left half substantially darker and quieter so an app can place its own overlaid title and button there. No typography, logos, app UI, numbers, readable signs, illustration, or watermarks. Wide landscape.
