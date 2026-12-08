@@ -9,6 +9,13 @@ import java.util.Locale
 
 // JOB: the demo orders and the database.
 
+/** The delivery app the rider works for. Orders are shown and read out under its name. */
+enum class DeliveryApp(val label: String, val color: Int) {
+    GRAB("Grab", 0xFF00B14F.toInt()),
+    FOODPANDA("foodpanda", 0xFFD70F64.toInt()),
+    DELIVEROO("Deliveroo", 0xFF00CCBC.toInt())
+}
+
 data class Order(
     val id: Long,
     val platform: String,

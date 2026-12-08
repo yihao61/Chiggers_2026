@@ -3,6 +3,8 @@ package com.example.ridervoice
 import com.example.ridervoice.ai.Command
 import com.example.ridervoice.ai.CommandParser
 import com.example.ridervoice.ai.Languages
+import com.example.ridervoice.ai.Strictness
+import com.example.ridervoice.ai.oneEditApart
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -116,5 +118,46 @@ class CommandParserTest {
         // After switching, the same words are understood.
         p.setLanguage(Languages.MALAY)
         assertEquals(Command.ACCEPT, p.parse("pemandu terima", awake = false))
+    }
+
+    // ── Mishearings reported on the emulator ──
+
+    @Test fun writeASetIsRiderAccept() {
+        assertEquals(Command.ACCEPT, en().parse("write a set", awake = false))
+    }
+
+    @Test fun riderAsapIsAccept() {
+        assertEquals(Command.ACCEPT, en().parse("rider ASAP", awake = false))
+    }
+
+    // ── Strictness ──
+
+    private fun en(s: Strictness) = CommandParser(Languages.ENGLISH).apply { strictness = s }
+
+    @Test fun strictIgnoresMishearings() {
+        assertEquals(Command.UNCLEAR, en(Strictness.STRICT).parse("rider except", awake = false))
+        assertEquals(Command.NONE, en(Strictness.STRICT).parse("write a set", awake = false))
+    }
+
+    @Test fun strictWantsTheCommandRightAfterTheTrigger() {
+        assertEquals(Command.ACCEPT, en(Strictness.STRICT).parse("rider please accept", awake = false))
+        assertEquals(Command.UNCLEAR, en(Strictness.STRICT).parse("rider can you accept", awake = false))
+    }
+
+    @Test fun relaxedAcceptsOneLetterOff() {
+        assertEquals(Command.ACCEPT, en(Strictness.RELAXED).parse("rider accent", awake = false))
+        assertEquals(Command.REJECT, en(Strictness.RELAXED).parse("wider reject", awake = false))
+        assertEquals(Command.UNCLEAR, en(Strictness.NORMAL).parse("rider accent", awake = false))
+    }
+
+    @Test fun relaxedStillRefusesMixedCommands() {
+        assertEquals(Command.UNCLEAR, en(Strictness.RELAXED).parse("rider accent no reject", awake = false))
+    }
+
+    @Test fun oneEditApartCountsSingleEdits() {
+        assertEquals(true, oneEditApart("accept", "accent"))
+        assertEquals(true, oneEditApart("rider", "riders"))
+        assertEquals(false, oneEditApart("accept", "except"))
+        assertEquals(false, oneEditApart("accept", "accept"))
     }
 }
