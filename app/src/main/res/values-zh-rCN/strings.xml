@@ -102,4 +102,11 @@
     <string name="recognition_language_unavailable">无法识别 %1$s，请使用屏幕按钮。</string>
     <string name="microphone_unavailable">无法使用麦克风，请使用屏幕按钮。</string>
     <string name="recognition_reconnecting">正在重新连接语音识别，请使用屏幕按钮。</string>
+    <string name="delivery_apps">配送平台</string>
+    <string name="delivery_apps_detail">选择提供示例订单的平台。请至少选择一个。</string>
+    <string name="voice_strictness">语音匹配严格度</string>
+    <string name="voice_strictness_detail">严格模式只接受准确指令。标准模式也识别常见变体。宽松模式允许唤醒词有少量识别偏差。</string>
+    <string name="voice_strict">严格</string>
+    <string name="voice_normal">标准</string>
+    <string name="voice_relaxed">宽松</string>
 </resources>

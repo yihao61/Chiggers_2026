@@ -7,6 +7,7 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.example.ridervoice.R
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -53,7 +54,8 @@ class VoiceRecognitionInstrumentedTest {
                 assertEquals("zh-CN", status.recognitionTag)
                 assertEquals(null, status.notice)
                 mandarin.callbacks.onError(SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED)
-                assertEquals("Trying recognition in zh-TW.", status.notice)
+                val mandarinResources = instrumentation.targetContext.withRiderLanguage(RiderLanguage.MANDARIN)
+                assertEquals(mandarinResources.getString(R.string.recognition_fallback, "zh-TW"), status.notice)
             }
 
             val fallback = awaitSession(started, "zh-TW")
@@ -76,6 +78,16 @@ class VoiceRecognitionInstrumentedTest {
                 assertTrue(next.closed)
                 next.callbacks.onResults(result("騎手，接單"))
                 assertEquals(listOf(listOf("騎手，接單")), heard)
+                voice.selectLanguage(RiderLanguage.TAMIL)
+                voice.listen()
+            }
+
+            val tamil = awaitSession(started, "ta-IN")
+            instrumentation.runOnMainSync {
+                tamil.callbacks.onReadyForSpeech(null)
+                assertEquals("ta-IN", status.recognitionTag)
+                tamil.callbacks.onResults(result("ஓட்டுநர், ஏற்று"))
+                assertEquals(listOf(listOf("騎手，接單"), listOf("ஓட்டுநர், ஏற்று")), heard)
             }
         } finally {
             instrumentation.runOnMainSync { voice.release() }

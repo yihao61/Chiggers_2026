@@ -1,5 +1,6 @@
 package com.example.ridervoice
 
+import android.content.Context
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.ridervoice.orders.OrderDb
@@ -15,6 +16,38 @@ import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
 class OrderDbInstrumentedTest {
+    @Test
+    fun upgradesMainBranchOrdersWithoutChangingTheirDecisionsOrFees() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "legacy-test-${UUID.randomUUID()}.db"
+        try {
+            context.openOrCreateDatabase(name, Context.MODE_PRIVATE, null).use { legacy ->
+                legacy.execSQL(
+                    "CREATE TABLE orders (id INTEGER PRIMARY KEY AUTOINCREMENT, platform TEXT, restaurant TEXT, " +
+                        "pickup TEXT, dropoff TEXT, fee_cents INTEGER, distance_m INTEGER, status TEXT)"
+                )
+                legacy.execSQL(
+                    "INSERT INTO orders VALUES (1, 'Green', 'Sample', 'Bedok', 'Tampines', 720, 3200, 'ACCEPTED'), " +
+                        "(2, 'Pink', 'Sample', 'Punggol', 'Sengkang', 540, 2100, 'PENDING')"
+                )
+                legacy.version = 1
+            }
+            OrderDb(context, name).use { db ->
+                assertEquals(OrderTotals(1, 0, 0, 1, 720), db.totals())
+                val record = db.orderHistory().single()
+                assertEquals(OrderStatus.ACCEPTED, record.status)
+                assertEquals("Green", record.order.platform)
+                assertEquals(null, db.activeDelivery())
+                val next = checkNotNull(db.nextPending())
+                assertTrue(db.acceptForDelivery(next.id, "Grab"))
+                assertEquals("Grab", db.activeDelivery()?.order?.platform)
+                assertEquals(OrderTotals(2, 0, 0, 0, 1260), db.totals())
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
     @Test
     fun earningsPersistAndResetWithAcceptedOrdersOnly() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext

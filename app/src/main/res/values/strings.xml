@@ -102,4 +102,11 @@
     <string name="recognition_language_unavailable">Recognition unavailable for %1$s. Use the buttons.</string>
     <string name="microphone_unavailable">Microphone unavailable. Use the buttons.</string>
     <string name="recognition_reconnecting">Reconnecting speech recognition. Use the buttons.</string>
+    <string name="delivery_apps">Delivery apps</string>
+    <string name="delivery_apps_detail">Choose which apps supply your sample offers. Keep at least one selected.</string>
+    <string name="voice_strictness">Voice strictness</string>
+    <string name="voice_strictness_detail">Strict uses exact commands. Normal also recognises known variants. Relaxed tolerates a small wake-word error.</string>
+    <string name="voice_strict">Strict</string>
+    <string name="voice_normal">Normal</string>
+    <string name="voice_relaxed">Relaxed</string>
 </resources>

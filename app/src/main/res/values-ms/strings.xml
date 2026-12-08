@@ -102,4 +102,11 @@
     <string name="recognition_language_unavailable">Pengecaman untuk %1$s tidak tersedia. Gunakan butang.</string>
     <string name="microphone_unavailable">Mikrofon tidak tersedia. Gunakan butang.</string>
     <string name="recognition_reconnecting">Menyambung semula pengecaman suara. Gunakan butang.</string>
+    <string name="delivery_apps">Aplikasi penghantaran</string>
+    <string name="delivery_apps_detail">Pilih aplikasi yang menyediakan pesanan contoh. Pilih sekurang-kurangnya satu.</string>
+    <string name="voice_strictness">Ketepatan arahan suara</string>
+    <string name="voice_strictness_detail">Ketat menggunakan arahan tepat. Biasa juga mengenali variasi lazim. Longgar membenarkan sedikit kesilapan pada kata pengaktif.</string>
+    <string name="voice_strict">Ketat</string>
+    <string name="voice_normal">Biasa</string>
+    <string name="voice_relaxed">Longgar</string>
 </resources>

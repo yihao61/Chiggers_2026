@@ -87,16 +87,39 @@ internal val RiderLanguage.shiftSpeech: ShiftSpeech
             statusExample = "Rider, status",
             directionsExample = "Rider, arah"
         )
+        RiderLanguage.TAMIL -> ShiftSpeech(
+            started = "ஷிப்ட் தொடங்கியது. புதிய ஆர்டர்கள் வந்ததும் வாசிப்பேன்.",
+            paused = "புதிய ஆர்டர்கள் இடைநிறுத்தப்பட்டுள்ளன. தயாரானதும் ஓட்டுநர், தொடரவும் என்று சொல்லுங்கள்.",
+            resumed = "புதிய ஆர்டர்கள் மீண்டும் வரும்.",
+            ended = "ஷிப்ட் முடிந்தது. நடப்பில் உள்ள விநியோகம் சேமிக்கப்பட்டது.",
+            pickedUp = "ஆர்டரை எடுத்தது பதிவானது. விநியோக முகவரிக்குச் செல்லுங்கள்.",
+            confirmDropoff = "முடிக்க விநியோகத்தை உறுதிசெய் என்று சொல்லுங்கள். இல்லையெனில் ரத்து செய் என்று சொல்லுங்கள்.",
+            cancelled = "விநியோக உறுதிப்படுத்தல் ரத்து செய்யப்பட்டது.",
+            delivered = "விநியோகம் முடிந்தது.",
+            unavailable = "இப்போது இந்தக் கட்டளையைச் செய்ய முடியாது. ஓட்டுநர், உதவி என்று சொல்லுங்கள்.",
+            decideFirst = "முதலில் தற்போதைய ஆர்டரைப் பற்றி முடிவு செய்யுங்கள்.",
+            mapsUnavailable = "இந்த முகவரியை எந்த வரைபடச் செயலியிலும் திறக்க முடியவில்லை.",
+            waitingHelp = "ஓட்டுநர் என்று சொல்லி, நிலை, ஆர்டர்களை நிறுத்து, தொடரவும் அல்லது ஷிப்டை முடி என்று சொல்லுங்கள்.",
+            offerHelp = "ஓட்டுநர் என்று சொல்லி, ஏற்று, நிராகரி அல்லது மீண்டும் சொல் என்று சொல்லுங்கள்.",
+            pickupHelp = "ஓட்டுநர் என்று சொல்லி, வழி, மீண்டும் சொல் அல்லது எடுத்துவிட்டேன் என்று சொல்லுங்கள்.",
+            dropoffHelp = "ஓட்டுநர் என்று சொல்லி, வழி, மீண்டும் சொல் அல்லது கொடுத்துவிட்டேன் என்று சொல்லுங்கள்.",
+            pickupExample = "ஓட்டுநர், எடுத்துவிட்டேன்",
+            dropoffExample = "ஓட்டுநர், கொடுத்துவிட்டேன்",
+            statusExample = "ஓட்டுநர், நிலை",
+            directionsExample = "ஓட்டுநர், வழி"
+        )
     }
 
 internal fun RiderLanguage.destinationSpeech(pickup: Boolean, address: String): String = when (this) {
     RiderLanguage.ENGLISH -> if (pickup) "Pick up at $address." else "Drop off at $address."
     RiderLanguage.MANDARIN -> if (pickup) "请前往 $address 取餐。" else "请送到 $address。"
     RiderLanguage.MALAY -> if (pickup) "Ambil pesanan di $address." else "Hantar pesanan ke $address."
+    RiderLanguage.TAMIL -> if (pickup) "$address என்ற முகவரியில் ஆர்டரை எடுங்கள்." else "$address என்ற முகவரியில் ஆர்டரை வழங்குங்கள்."
 }
 
 internal fun RiderLanguage.deliverySummarySpeech(delivered: Int): String = when (this) {
     RiderLanguage.ENGLISH -> if (delivered == 1) "You delivered one order today." else "You delivered $delivered orders today."
     RiderLanguage.MANDARIN -> "今天已送达 $delivered 单。"
     RiderLanguage.MALAY -> "Hari ini, $delivered pesanan selesai."
+    RiderLanguage.TAMIL -> "இன்று $delivered ஆர்டர்களை வழங்கியுள்ளீர்கள்."
 }

@@ -18,8 +18,12 @@ class AiInterpreterTest {
     }
 
     @Test
-    fun mapsProviderErrorsTimeoutAndPlaceholderToUnclear() = runBlocking {
-        assertEquals(Command.UNCLEAR, AiInterpreter().interpret(candidate))
+    fun usesTheLocalSentenceMatchWithoutAProvider() = runBlocking {
+        assertEquals(Command.ACCEPT, AiInterpreter().interpret(candidate))
+    }
+
+    @Test
+    fun mapsProviderErrorsAndTimeoutToUnclear() = runBlocking {
         assertEquals(Command.UNCLEAR, AiInterpreter({ _, _ -> error("synthetic network failure") }).interpret(candidate))
         assertEquals(
             Command.UNCLEAR,

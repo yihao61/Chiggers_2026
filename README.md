@@ -4,7 +4,7 @@ Rider Voice is a voice-first Android rider app. It reads incoming offers aloud a
 
 ## Ride flow
 
-1. In **Settings**, choose **App language** and bicycle or motorbike directions. The language choice applies to the interface, spoken prompts, and voice recognition. Tap **Start shift** and grant microphone access to enable voice. The decision controls also work with microphone access off.
+1. In **Settings**, choose **App language**, bicycle or motorbike directions, and the delivery apps for your sample offers. The language choice applies to the interface, spoken prompts, and voice recognition. Tap **Start shift** and grant microphone access to enable voice. The decision controls also work with microphone access off.
 2. The app reads the offer and starts its 60-second decision timer. Say **“Rider, accept”**, **“Rider, reject”**, or **“Rider, repeat”**. A repeat keeps the original deadline.
 3. On an accepted job, say **“Rider, directions”** to hear the current destination and open the maps app. Rider Voice listens in the foreground, and the delivery stays saved while maps is open. Return to Rider Voice for the next delivery action.
 4. Say **“Rider, picked up”** to move to drop-off. Say **“Rider, delivered”** and then **“confirm delivery”** to finish. The confirmation is tied to that delivery. Completed fees appear under **Today**.
@@ -17,9 +17,10 @@ Rider Voice is a voice-first Android rider app. It reads incoming offers aloud a
 | --- | --- | --- |
 | English | Rider | accept, reject, repeat, directions, picked up, delivered, confirm delivery |
 | Mandarin | 骑手 / 騎手 | 接单, 拒单, 再说一遍, 导航, 已取餐, 已送达, 确认送达 |
-| Malay | Rider or penunggang | terima, tolak, ulang, arah, sudah ambil, sudah hantar, sahkan penghantaran |
+| Malay | Rider, penunggang, or pemandu | terima, tolak, ulang, arah, sudah ambil, sudah hantar, sahkan penghantaran |
+| Tamil | ஓட்டுநர் / டிரைவர் | ஏற்று, நிராகரி, மீண்டும் சொல், வழி, எடுத்துவிட்டேன், கொடுத்துவிட்டேன், விநியோகத்தை உறுதிசெய் |
 
-You can say the wake word alone, wait for the beep, then give the command within eight seconds. The app uses the phone’s speech service and listens only during a foreground shift. The sentence-classifier interface and Firebase remain placeholders.
+You can say the wake word alone, wait for the beep, then give the command within eight seconds. The app uses the phone’s speech service and listens during a foreground shift. Rider Voice classifies recognised text on-device. In **Settings**, **Strict** requires exact commands, **Normal** also recognises known variants and supported sentences like “I’d like to accept this order,” and **Relaxed** also tolerates a small wake-word error. Ambiguous commands leave the order pending in all three modes.
 
 ## Debugging order data
 

@@ -26,6 +26,11 @@ enum class RiderLanguage(
         "Bahasa Melayu", listOf("ms-MY", "ms-SG"), "Rider, terima",
         "Terima atau tolak?", "Sila sebut terima, tolak atau ulang.",
         "Pesanan diterima.", "Pesanan dilangkau.", "Masa tamat. Pesanan dilangkau."
+    ),
+    TAMIL(
+        "தமிழ்", listOf("ta-IN", "ta-SG"), "ஓட்டுநர், ஏற்று",
+        "ஏற்கவா, நிராகரிக்கவா?", "ஏற்று, நிராகரி அல்லது மீண்டும் சொல் என்று சொல்லுங்கள்.",
+        "ஆர்டர் ஏற்கப்பட்டது.", "ஆர்டர் தவிர்க்கப்பட்டது.", "நேரம் முடிந்தது. ஆர்டர் தவிர்க்கப்பட்டது."
     );
 
     fun announce(platform: String, feeCents: Int, distanceM: Int, pickup: String, dropoff: String): String {
@@ -44,6 +49,10 @@ enum class RiderLanguage(
             MALAY -> {
                 val fee = if (cents == 0) "$dollars dolar" else "$dollars dolar dan $cents sen"
                 "Pesanan $platform. Bayaran $fee. Jarak $distance kilometer. Dari $pickup ke $dropoff."
+            }
+            TAMIL -> {
+                val fee = if (cents == 0) "$dollars டாலர்" else "$dollars டாலர் $cents சென்ட்"
+                "$platform ஆர்டர். கட்டணம் $fee. தூரம் $distance கிலோமீட்டர். $pickup இலிருந்து $dropoff வரை."
             }
         }
     }

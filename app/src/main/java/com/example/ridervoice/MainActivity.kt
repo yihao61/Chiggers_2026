@@ -21,7 +21,9 @@ import com.example.ridervoice.ai.AiInterpreter
 import com.example.ridervoice.ai.Command
 import com.example.ridervoice.ai.CommandParser
 import com.example.ridervoice.ai.SentenceCandidate
+import com.example.ridervoice.ai.Strictness
 import com.example.ridervoice.orders.Delivery
+import com.example.ridervoice.orders.DeliveryApp
 import com.example.ridervoice.orders.DeliveryStage
 import com.example.ridervoice.orders.Order
 import com.example.ridervoice.orders.OrderDb
@@ -57,7 +59,10 @@ class MainActivity : ComponentActivity() {
     private var language = RiderLanguage.ENGLISH
     private lateinit var localized: Context
     private val debuggable get() = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+    private val preferences by lazy { getPreferences(MODE_PRIVATE) }
     private var travelMode = TravelMode.BICYCLE
+    private var strictness = Strictness.NORMAL
+    private var deliveryApps = DeliveryApp.entries.toSet()
     private var voiceStatus = VoiceStatus(null, null, null)
     private var foreground = false
     private var onShift = false
@@ -94,11 +99,21 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val savedLanguage = getPreferences(MODE_PRIVATE).getString("voice_language", null)
-        language = RiderLanguage.entries.firstOrNull { it.name == savedLanguage } ?: RiderLanguage.ENGLISH
+        val savedLanguage = preferences.getString("voice_language", null)
+        language = RiderLanguage.entries.firstOrNull { it.name == savedLanguage }
+            ?: when (preferences.getString("language", null)) {
+                "ZH" -> RiderLanguage.MANDARIN
+                "MS" -> RiderLanguage.MALAY
+                "TA" -> RiderLanguage.TAMIL
+                else -> RiderLanguage.ENGLISH
+            }
         localized = withRiderLanguage(language)
-        val savedTravelMode = getPreferences(MODE_PRIVATE).getString("travel_mode", null)
+        val savedTravelMode = preferences.getString("travel_mode", null)
         travelMode = TravelMode.entries.firstOrNull { it.name == savedTravelMode } ?: TravelMode.BICYCLE
+        val savedStrictness = preferences.getString("strictness", null)
+        strictness = Strictness.entries.firstOrNull { it.name == savedStrictness } ?: Strictness.NORMAL
+        val savedApps = preferences.getString("apps", null)?.split(',').orEmpty()
+        deliveryApps = DeliveryApp.entries.filter { it.name in savedApps }.toSet().ifEmpty { deliveryApps }
         db = OrderDb(this)
         delivery = db.activeDelivery()
         onShift = savedInstanceState?.getBoolean("shift") == true
@@ -107,7 +122,8 @@ class MainActivity : ComponentActivity() {
         if (onShift && delivery == null) {
             val id = savedInstanceState?.getLong("offer_id") ?: 0
             val deadline = savedInstanceState?.getLong("offer_deadline")?.takeIf { it > 0 }
-            offer = db.pendingOrder(id)?.let { Offer(it, deadline) }
+            val platform = savedInstanceState?.getString("offer_platform")
+            offer = db.pendingOrder(id)?.let { Offer(it.copy(platform = platform ?: appFor(it).label), deadline) }
         }
         screen = RiderScreen(
             activity = this,
@@ -121,9 +137,11 @@ class MainActivity : ComponentActivity() {
             onCancel = ::cancelDropoff,
             onLanguage = ::selectLanguage,
             onTravelMode = ::selectTravelMode,
+            onStrictness = ::selectStrictness,
+            onDeliveryApp = ::toggleDeliveryApp,
             onRefill = ::refillQueue,
             onResetSampleData = if (debuggable) ::confirmResetSampleData else null,
-            orders = db::orderHistory
+            orders = { db.orderHistory() }
         )
         voice = Voice(this, language, ::onRecognitionFinal) {
             voiceStatus = it
@@ -139,13 +157,14 @@ class MainActivity : ComponentActivity() {
         outState.putBoolean("offers_paused", offersPaused)
         outState.putBoolean("requesting_microphone", requestingMicrophone)
         outState.putLong("offer_id", offer?.order?.id ?: 0)
+        outState.putString("offer_platform", offer?.order?.platform)
         outState.putLong("offer_deadline", offer?.deadline ?: 0)
     }
 
     private fun render() {
         screen.render(RiderViewState(
             onShift, offersPaused, language, travelMode, db.summary(), offer?.order,
-            delivery, confirmationFor != null, message
+            delivery, confirmationFor != null, message, strictness, deliveryApps
         ))
         if (offer?.deadline != null) {
             screen.showTimeLeft((checkNotNull(offer?.deadline) - elapsedRealtime()).coerceAtLeast(0), DECISION_MS)
@@ -218,7 +237,7 @@ class MainActivity : ComponentActivity() {
         if (!foreground || !onShift || offer != null || delivery != null || offersPaused) return
         val order = db.nextPending() ?: return
         clearInteraction()
-        val current = Offer(order)
+        val current = Offer(order.copy(platform = appFor(order).label))
         offer = current
         announce(current)
     }
@@ -245,8 +264,9 @@ class MainActivity : ComponentActivity() {
         val current = offer ?: return
         val expired = current.deadline?.let { elapsedRealtime() >= it } == true
         val outcome = if (expired) OrderStatus.EXPIRED else requested
-        val decided = if (outcome == OrderStatus.ACCEPTED) db.acceptForDelivery(current.order.id)
-        else db.finish(current.order.id, outcome)
+        val decided = if (outcome == OrderStatus.ACCEPTED) {
+            db.acceptForDelivery(current.order.id, current.order.platform)
+        } else db.finish(current.order.id, outcome, current.order.platform)
 
         offer = null
         handler.removeCallbacks(tick)
@@ -377,8 +397,34 @@ class MainActivity : ComponentActivity() {
     private fun selectTravelMode(selected: TravelMode) {
         if (travelMode == selected) return
         travelMode = selected
-        getPreferences(MODE_PRIVATE).edit().putString("travel_mode", selected.name).apply()
+        preferences.edit().putString("travel_mode", selected.name).apply()
         render()
+    }
+
+    private fun selectStrictness(selected: Strictness) {
+        if (strictness == selected) return
+        strictness = selected
+        preferences.edit().putString("strictness", selected.name).apply()
+        awakeUntil = 0
+        if (classification != null) {
+            cancelClassification()
+            message = null
+        }
+        voice.stopListening()
+        render()
+        listen()
+    }
+
+    private fun toggleDeliveryApp(app: DeliveryApp) {
+        if (app in deliveryApps && deliveryApps.size == 1) return
+        deliveryApps = if (app in deliveryApps) deliveryApps - app else deliveryApps + app
+        preferences.edit().putString("apps", deliveryApps.joinToString(",") { it.name }).apply()
+        render()
+    }
+
+    private fun appFor(order: Order): DeliveryApp {
+        val selected = DeliveryApp.entries.filter { it in deliveryApps }
+        return selected[(order.id % selected.size).toInt()]
     }
 
     private fun setOfferPause(paused: Boolean) {
@@ -397,11 +443,11 @@ class MainActivity : ComponentActivity() {
         say(if (paused) speech.paused else speech.resumed) { readyForWork(0) }
     }
 
-    private fun selectLanguage(selected: RiderLanguage) {
+    internal fun selectLanguage(selected: RiderLanguage) {
         if (language == selected) return
         language = selected
         localized = withRiderLanguage(selected)
-        getPreferences(MODE_PRIVATE).edit().putString("voice_language", selected.name).apply()
+        preferences.edit().putString("voice_language", selected.name).apply()
         clearInteraction()
         voice.selectLanguage(selected)
         message = null
@@ -458,7 +504,7 @@ class MainActivity : ComponentActivity() {
                 return
             }
         }
-        val result = CommandParser.resolve(options, now < awakeUntil, language)
+        val result = CommandParser.resolve(options, now < awakeUntil, language, strictness)
         val candidate = result.sentence
         if (current != null && candidate != null) classify(current, candidate) else act(result.command)
     }

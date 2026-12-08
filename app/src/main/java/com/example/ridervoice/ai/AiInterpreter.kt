@@ -4,16 +4,17 @@ import com.example.ridervoice.voice.RiderLanguage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** Integration point for a provider that returns one of ACCEPT, REJECT, REPEAT, or UNCLEAR. */
+/** Optional second check for a locally matched sentence. */
 internal fun interface SentenceClassifier {
     suspend fun classify(text: String, language: RiderLanguage): String?
 }
 
 internal class AiInterpreter(
-    private val classifier: SentenceClassifier = SentenceClassifier { _, _ -> null },
+    private val classifier: SentenceClassifier? = null,
     private val timeoutMs: Long = 2_500L
 ) {
     suspend fun interpret(candidate: SentenceCandidate): Command {
+        if (classifier == null) return candidate.intent
         val label = try {
             withTimeoutOrNull(timeoutMs) { classifier.classify(candidate.text, candidate.language) }
         } catch (cancelled: CancellationException) {

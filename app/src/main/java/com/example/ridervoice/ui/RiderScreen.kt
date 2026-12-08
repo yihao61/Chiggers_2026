@@ -23,7 +23,9 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import com.example.ridervoice.R
+import com.example.ridervoice.ai.Strictness
 import com.example.ridervoice.orders.Delivery
+import com.example.ridervoice.orders.DeliveryApp
 import com.example.ridervoice.orders.DeliveryStage
 import com.example.ridervoice.orders.Order
 import com.example.ridervoice.orders.OrderRecord
@@ -45,7 +47,9 @@ internal data class RiderViewState(
     val offer: Order?,
     val delivery: Delivery?,
     val confirming: Boolean,
-    val message: String?
+    val message: String?,
+    val strictness: Strictness,
+    val deliveryApps: Set<DeliveryApp>
 )
 
 internal class RiderScreen(
@@ -60,6 +64,8 @@ internal class RiderScreen(
     private val onCancel: () -> Unit,
     private val onLanguage: (RiderLanguage) -> Unit,
     private val onTravelMode: (TravelMode) -> Unit,
+    private val onStrictness: (Strictness) -> Unit,
+    private val onDeliveryApp: (DeliveryApp) -> Unit,
     private val onRefill: () -> Unit,
     private val onResetSampleData: (() -> Unit)?,
     private val orders: () -> List<OrderRecord>
@@ -245,7 +251,8 @@ internal class RiderScreen(
         content.add(card().apply {
             add(row().apply {
                 weighted(this, column().apply {
-                    add(text(string(R.string.delivery_fee), 14, muted))
+                    add(platformLabel(order))
+                    add(text(string(R.string.delivery_fee), 14, muted), 4)
                     add(text(order.fee, 42, mint, true), 2)
                     add(text(string(R.string.total_distance, order.km), 16, ink, true), 2)
                 })
@@ -266,10 +273,11 @@ internal class RiderScreen(
         val pickup = delivery.stage == DeliveryStage.PICKUP
         content.add(text(if (screen.confirming) string(R.string.confirm_dropoff) else string(R.string.active_delivery), 28, ink, true))
         content.add(card().apply {
+            add(platformLabel(delivery.order))
             add(row().apply {
                 weighted(this, pill(if (pickup) string(R.string.pickup) else string(R.string.picked_up), mint, if (pickup) raised else surface))
                 weighted(this, pill(string(R.string.dropoff), if (pickup) muted else mint, if (pickup) surface else raised), 8)
-            })
+            }, 8)
             add(divider(), 16)
             add(text(if (screen.confirming) string(R.string.delivered_to) else if (pickup) string(R.string.head_to_pickup) else string(R.string.head_to_dropoff), 15, mint, true), 16)
             add(text(delivery.destination, 34, ink, true), 4)
@@ -309,10 +317,31 @@ internal class RiderScreen(
                     weighted(this, text(order.restaurant, 17, ink, true))
                     addView(text(order.fee, 17, mint, true))
                 })
+                add(platformLabel(order), 5)
                 add(text("${order.pickup} → ${order.dropoff}", 15, muted), 5)
                 add(text(label, 13, if (record.stage != null) mint else muted, true), 7)
             }, 10)
         }
+    }
+
+    private fun platformLabel(order: Order): TextView {
+        val color = DeliveryApp.entries.firstOrNull { it.label == order.platform }?.color ?: muted
+        return text(order.platform, 14, color, true)
+    }
+
+    private fun settingOption(
+        label: String, selected: Boolean, selectedColor: Int = mint, enabled: Boolean = true, action: () -> Unit
+    ) = row().apply {
+        setPadding(dp(16), dp(10), dp(16), dp(10))
+        minimumHeight = dp(54)
+        background = touchBackground(if (selected) raised else surface, 14)
+        weighted(this, text(label, 16, if (selected) selectedColor else ink, true))
+        if (selected) addIcon(this, Icon.CHECK, selectedColor, null, 26)
+        contentDescription = label
+        isSelected = selected
+        isEnabled = enabled
+        if (enabled) setOnClickListener { action() }
+        accessibilityClassNameCompat()
     }
 
     private fun drawSettings(screen: RiderViewState) {
@@ -320,16 +349,7 @@ internal class RiderScreen(
         content.add(text(string(R.string.language), 18, ink, true), 17)
         content.add(text(string(R.string.language_detail), 14, muted), 4)
         for (language in RiderLanguage.entries) {
-            content.add(row().apply {
-                setPadding(dp(16), dp(10), dp(16), dp(10))
-                minimumHeight = dp(54)
-                val selected = language == screen.language
-                background = touchBackground(if (selected) raised else surface, 14)
-                weighted(this, text(language.label, 16, if (selected) mint else ink, true))
-                if (selected) addIcon(this, Icon.CHECK, mint, null, 26)
-                isSelected = selected
-                setOnClickListener { onLanguage(language) }
-            }, 7)
+            content.add(settingOption(language.label, language == screen.language) { onLanguage(language) }, 7)
         }
         content.add(text(string(R.string.directions_mode), 18, ink, true), 17)
         content.add(row().apply {
@@ -340,7 +360,24 @@ internal class RiderScreen(
                 onTravelMode(TravelMode.MOTORBIKE)
             }, 8)
         }, 8)
+        content.add(text(string(R.string.voice_strictness), 18, ink, true), 17)
+        content.add(text(string(R.string.voice_strictness_detail), 14, muted), 4)
+        for (level in Strictness.entries) {
+            val label = string(when (level) {
+                Strictness.STRICT -> R.string.voice_strict
+                Strictness.NORMAL -> R.string.voice_normal
+                Strictness.RELAXED -> R.string.voice_relaxed
+            })
+            content.add(settingOption(label, level == screen.strictness) { onStrictness(level) }, 7)
+        }
         content.add(voiceCard(), 15)
+        content.add(text(string(R.string.delivery_apps), 18, ink, true), 17)
+        content.add(text(string(R.string.delivery_apps_detail), 14, muted), 4)
+        for (app in DeliveryApp.entries) {
+            val selected = app in screen.deliveryApps
+            val canToggle = !selected || screen.deliveryApps.size > 1
+            content.add(settingOption(app.label, selected, app.color, canToggle) { onDeliveryApp(app) }, 7)
+        }
         content.add(card().apply {
             add(text(string(R.string.order_source), 18, ink, true))
             add(text(string(R.string.sample_queue), 15, muted), 4)
@@ -492,7 +529,7 @@ internal class RiderScreen(
         setOnClickListener { action() }
     }
 
-    private fun TextView.accessibilityClassNameCompat() {
+    private fun View.accessibilityClassNameCompat() {
         accessibilityDelegate = object : View.AccessibilityDelegate() {
             override fun onInitializeAccessibilityNodeInfo(
                 host: View,

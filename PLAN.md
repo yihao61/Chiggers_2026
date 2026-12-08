@@ -2,6 +2,11 @@
 
 Rider Voice is built around quick order decisions and a hands-free delivery workflow. The rider can read price, route, and time remaining in one glance, hear an order, then accept, reject, or repeat it by voice. The tap controls remain available as a fallback.
 
+## Branch integration
+
+- [x] Codex on `zl` integrated `main` into the delivery workflow. Settings include delivery apps and voice strictness, Tamil uses the shared app and speech language, and sentence matching stays on-device.
+- The debug APK, 17 JVM tests, and 10 Android 17 (API 37) emulator tests passed. Coverage includes the decision deadline, late replies, persisted app settings and branding, completed-delivery earnings, recognizer session isolation, and upgrade from the original orders database. Physical-phone audio and fluent-speaker review remain open. [Activity tests](app/src/androidTest/java/com/example/ridervoice/OrderFlowInstrumentedTest.kt), [SQLite tests](app/src/androidTest/java/com/example/ridervoice/OrderDbInstrumentedTest.kt), [recognizer tests](app/src/androidTest/java/com/example/ridervoice/voice/VoiceRecognitionInstrumentedTest.kt)
+
 ## Voice-first rider workflow
 
 Owner: Codex on `zl` (rider UI, order intake and persistence, voice controls, and app flow).
@@ -48,8 +53,8 @@ Set the owner when a task is claimed. The file column lists each workstream's st
 
 ### 2. AI sentences
 
-- [ ] Set up Firebase and connect Gemini in `AiInterpreter`. Build the prompt around rider intent and constrain the response to `ACCEPT`, `REJECT`, `REPEAT`, or `UNCLEAR`.
-- [x] Send only eligible final transcripts after the wake gate and local rule check. Keep unrelated conversation, ambiguous accepts, and conflicting recognition alternatives from becoming decisions. Test filler words, indirect phrasing, negation, and mixed-language sentences.
+- [x] Keep sentence classification on-device. Use deliberate whole-utterance matches for the supported indirect phrases and leave ambiguous speech pending.
+- [x] Interpret only eligible final transcripts after the wake gate and local rule check. Keep unrelated conversation, ambiguous accepts, and conflicting recognition alternatives from becoming decisions. Test filler words, indirect phrasing, negation, and mixed-language sentences.
 - [x] Deliver the result exactly once on the main thread. Map timeouts, network or configuration failures, and malformed output to `UNCLEAR`. Verify with Voice and Orders and testing that a late reply cannot change an expired, answered, or replaced order.
 
 ### 3. Languages
@@ -74,7 +79,7 @@ Set the owner when a task is claimed. The file column lists each workstream's st
 
 1. Fix the false-accept path and verify the English baseline. UI redesign, fixtures, voice testing, language phrase lists, and Firebase setup can progress in parallel.
 2. Agree on the language definitions before wiring the picker, parser, and voice settings together. Coordinate edits to `MainActivity.kt` in small pull requests with an owner for each integration.
-3. Integrate Gemini behind the wake-gated local rules. Verify English and Mandarin end to end, then apply the same checks to Malay. Run the demo checklist with the full set of changes.
+3. Verify the wake-gated local rules in English, Mandarin, Malay, and Tamil. Run the demo checklist with the full set of changes.
 
 ## Demo verification
 
@@ -84,7 +89,7 @@ Set the owner when a task is claimed. The file column lists each workstream's st
 | Say “Rider, accept”, “Rider, reject”, and “Rider, repeat” on active orders | Accept and Reject save one decision each. Repeat replays the order and the original timer keeps running. |
 | Say “Rider,” wait for the beep, then say “accept.” Also try “accept” with no wake word and after the wake window expires | The command after the beep works within eight seconds. “Accept” without an active wake window leaves the order pending. |
 | Try “Rider, take your time,” “we should take a break” during the wake window, a negated sentence, and conflicting transcript alternatives | The examples of chatter and conflicting input leave the order pending. Negated speech never triggers unintended acceptance. |
-| Tap a decision button while AI is pending, then test an AI response after timeout or shift end | A valid tap wins if the order is still active. Late responses leave the stored outcome and any subsequent order untouched. |
+| Tap a decision button while a test classifier is pending, then release its reply after timeout or shift end | A valid tap wins if the order is still active. Late responses leave the stored outcome and any subsequent order untouched. |
 | Change language, try the approved wake and command phrases, then repeat with a headset and background noise | The selected or fallback language is clear. The app uses the corresponding voice and parser settings, and uncertain speech leaves the decision with the rider. |
 | Accept two orders, reject one, time out on one, restart the app, then reset | Counts and accepted-only earnings survive restart. Reset restores the seed orders and zeroes the demo totals. |
 
@@ -98,4 +103,4 @@ Set the owner when a task is claimed. The file column lists each workstream's st
 - The rebuilt APK reached Listening with the emulator’s English recognizer using en-SG and reported an en-GB playback voice.
 - The emulator used zh-CN and ms-MY playback voices. Its recognition service reported both languages unavailable, so spoken-command recognition for those languages remains part of the phone pass.
 - The sentence-classifier checks use the local placeholder and synthetic responses. Live Firebase and Gemini setup is deferred.
-- The physical-phone pass and fluent Mandarin and Malay review are deferred. Check the built-in mic and speaker, headset, quiet and noisy conditions, recognition during language changes, and whether playback leaves orders pending. [Demo verification](#demo-verification)
+- The physical-phone pass and fluent Mandarin, Malay, and Tamil review are deferred. Check the built-in mic and speaker, headset, quiet and noisy conditions, recognition during language changes, and whether playback leaves orders pending. [Demo verification](#demo-verification)

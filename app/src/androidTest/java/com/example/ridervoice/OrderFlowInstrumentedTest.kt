@@ -1,19 +1,19 @@
 package com.example.ridervoice
 
 import android.content.Context
-import android.content.SharedPreferences
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
-import android.widget.Spinner
 import android.widget.TextView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.ridervoice.ai.AiInterpreter
+import com.example.ridervoice.orders.DeliveryStage
 import com.example.ridervoice.orders.OrderDb
 import com.example.ridervoice.orders.OrderTotals
 import com.example.ridervoice.voice.RiderLanguage
+import com.example.ridervoice.voice.withRiderLanguage
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
@@ -40,7 +40,7 @@ class OrderFlowInstrumentedTest {
         assertEquals(8, db.totals().pending)
 
         heard(activity, "Rider, repeat")
-        awaitText(activity, "52s to decide")
+        awaitDescription(activity, "Time left 52 sec")
         heard(activity, "Rider, except")
 
         awaitText(activity, "Order accepted.")
@@ -51,7 +51,7 @@ class OrderFlowInstrumentedTest {
     fun tappingWhileThinkingWinsAndALateReplyCannotAcceptTheNextOrder() = withOrder { activity, _, db ->
         val response = askClassifier(activity)
         tap(activity, "Reject")
-        awaitText(activity, "Order skipped.")
+        awaitText(activity, "Order rejected.")
         assertEquals(OrderTotals(0, 1, 0, 7, 0), db.totals())
 
         awaitOrderReady(activity)
@@ -66,7 +66,7 @@ class OrderFlowInstrumentedTest {
     fun timeoutWinsOverAReplyAndEndingTheShiftKeepsTheNextOrderPending() = withOrder { activity, clock, db ->
         val expiredResponse = askClassifier(activity)
         clock.addAndGet(DECISION_MS)
-        awaitText(activity, "Time is up. Order skipped.")
+        awaitText(activity, "Offer timed out.")
         expiredResponse.complete("ACCEPT")
         awaitMainThread()
         assertEquals(OrderTotals(0, 0, 1, 7, 0), db.totals())
@@ -83,16 +83,60 @@ class OrderFlowInstrumentedTest {
     fun languageChangeKeepsTheDeadlineAndDiscardsThePreviousLanguageReply() = withOrder { activity, clock, db ->
         val response = askClassifier(activity)
         clock.addAndGet(9_000)
-        activity.onActivity { languagePicker(it).setSelection(RiderLanguage.MANDARIN.ordinal) }
-        awaitText(activity, RiderLanguage.MANDARIN.label)
-        awaitText(activity, "51s to decide")
+        activity.onActivity { it.selectLanguage(RiderLanguage.MANDARIN) }
+        awaitDescription(activity, withRiderLanguage(RiderLanguage.MANDARIN).getString(R.string.timer_time_left, 51L))
         response.complete("ACCEPT")
         awaitMainThread()
         assertEquals(OrderTotals(0, 0, 0, 8, 0), db.totals())
 
         heard(activity, "骑手，接单")
-        awaitText(activity, "Order accepted.")
+        awaitText(activity, withRiderLanguage(RiderLanguage.MANDARIN).getString(R.string.order_accepted))
         assertEquals(OrderTotals(1, 0, 0, 7, 720), db.totals())
+    }
+
+    @Test
+    fun localSentenceAcceptsAndOnlyTheCompletedDeliveryEarnsTheFee() = withOrder { activity, _, db ->
+        heard(activity, "Rider, I'd like to accept this order")
+        awaitText(activity, "Order accepted.")
+        assertEquals(DeliveryStage.PICKUP, db.activeDelivery()?.stage)
+        assertEquals(0L, db.summary().earnedToday)
+
+        tap(activity, "Picked up")
+        assertEquals(DeliveryStage.DROPOFF, db.activeDelivery()?.stage)
+        tap(activity, "Delivered")
+        tap(activity, "Confirm")
+        assertEquals(null, db.activeDelivery())
+        assertEquals(720L, db.summary().earnedToday)
+        assertEquals(1, db.summary().deliveredToday)
+    }
+
+    @Test
+    fun settingsKeepOneAppAndPersistItsBrandWithTheOffer() = withOrder(
+        beforeShift = { activity ->
+            tapDescription(activity, "Settings")
+            tapDescription(activity, "Grab")
+            tapDescription(activity, "foodpanda")
+            tapDescription(activity, "Strict")
+            activity.onActivity {
+                val root = it.findViewById<View>(android.R.id.content)
+                assertTrue(findDescription(root, "Deliveroo")?.isEnabled == false)
+                assertTrue(findDescription(root, "Strict")?.isSelected == true)
+            }
+            activity.recreate()
+            tapDescription(activity, "Settings")
+            activity.onActivity {
+                val root = it.findViewById<View>(android.R.id.content)
+                assertTrue(findDescription(root, "Deliveroo")?.isEnabled == false)
+                assertTrue(findDescription(root, "Strict")?.isSelected == true)
+            }
+        }
+    ) { activity, _, db ->
+        awaitText(activity, "Deliveroo")
+        heard(activity, "Rider, except")
+        assertEquals(8, db.totals().pending)
+        tap(activity, "Accept")
+        assertEquals("Deliveroo", db.activeDelivery()?.order?.platform)
+        assertEquals("Deliveroo", db.orderHistory().single().order.platform)
     }
 
     private fun askClassifier(activity: ActivityScenario<MainActivity>): CompletableDeferred<String> {
@@ -103,9 +147,12 @@ class OrderFlowInstrumentedTest {
             }, timeoutMs = 90_000)
             it.onRecognitionFinal(listOf("Rider, I'd like to accept this order"))
         }
-        awaitText(activity, "Thinking…")
+        awaitText(activity, "Checking your command…")
         return response
     }
+
+    private fun withRiderLanguage(language: RiderLanguage): Context =
+        InstrumentationRegistry.getInstrumentation().targetContext.withRiderLanguage(language)
 
     private fun heard(activity: ActivityScenario<MainActivity>, vararg options: String) {
         activity.onActivity { it.onRecognitionFinal(options.toList()) }
@@ -119,19 +166,31 @@ class OrderFlowInstrumentedTest {
         }
     }
 
-    private fun withOrder(run: (ActivityScenario<MainActivity>, AtomicLong, OrderDb) -> Unit) {
+    private fun tapDescription(activity: ActivityScenario<MainActivity>, label: String) {
+        activity.onActivity {
+            val option = checkNotNull(findDescription(it.findViewById(android.R.id.content), label))
+            assertTrue("$label should have a click handler", option.performClick())
+        }
+    }
+
+    private fun withOrder(
+        beforeShift: (ActivityScenario<MainActivity>) -> Unit = {},
+        run: (ActivityScenario<MainActivity>, AtomicLong, OrderDb) -> Unit
+    ) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val name = "activity-test-${UUID.randomUUID()}.db"
         val clock = AtomicLong(10_000)
-        var preferences: SharedPreferences? = null
-        var originalLanguage: String? = null
+        val preferences = context.getSharedPreferences(MainActivity::class.java.simpleName, Context.MODE_PRIVATE)
+        val keys = listOf("voice_language", "strictness", "apps")
+        val original = keys.associateWith { preferences.getString(it, null) }
+        preferences.edit()
+            .putString("voice_language", RiderLanguage.ENGLISH.name)
+            .remove("strictness").remove("apps").commit()
         try {
             OrderDb(context, name).use { db ->
                 ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                    beforeShift(scenario)
                     scenario.onActivity { activity ->
-                        preferences = activity.getPreferences(Context.MODE_PRIVATE)
-                        originalLanguage = preferences?.getString("voice_language", null)
-                        languagePicker(activity).setSelection(RiderLanguage.ENGLISH.ordinal)
                         activity.db.close()
                         activity.db = OrderDb(context, name)
                         activity.elapsedRealtime = clock::get
@@ -142,30 +201,33 @@ class OrderFlowInstrumentedTest {
                 }
             }
         } finally {
-            preferences?.edit()?.putString("voice_language", originalLanguage)?.commit()
+            preferences.edit().apply { original.forEach { (key, value) -> putString(key, value) } }.commit()
             context.deleteDatabase(name)
         }
     }
 
     private fun awaitText(activity: ActivityScenario<MainActivity>, text: String) =
-        awaitView(activity, text) { it == text }
+        awaitView(activity, text) { root -> findText(root) { it == text } != null }
+
+    private fun awaitDescription(activity: ActivityScenario<MainActivity>, text: String) =
+        awaitView(activity, text) { root -> findDescription(root, text) != null }
 
     private fun awaitOrderReady(activity: ActivityScenario<MainActivity>) =
-        awaitView(activity, "a running countdown") { it.endsWith("s to decide") }
+        awaitDescription(activity, "Time left 60 sec")
 
-    private fun awaitView(activity: ActivityScenario<MainActivity>, expected: String, predicate: (String) -> Boolean) {
+    private fun awaitView(activity: ActivityScenario<MainActivity>, expected: String, predicate: (View) -> Boolean) {
         val deadline = SystemClock.elapsedRealtime() + 35_000
         while (SystemClock.elapsedRealtime() < deadline) {
             var found = false
-            activity.onActivity { found = findText(it.findViewById(android.R.id.content), predicate) != null }
+            activity.onActivity { found = predicate(it.findViewById(android.R.id.content)) }
             if (found) return
             SystemClock.sleep(100)
         }
         fail("Expected rider screen state was unavailable: $expected")
     }
 
-    private fun languagePicker(activity: MainActivity): Spinner =
-        checkNotNull(findView(activity.findViewById(android.R.id.content)) { it is Spinner }) as Spinner
+    private fun findDescription(root: View, label: String): View? =
+        findView(root) { it.isShown && it.contentDescription == label }
 
     private fun findText(view: View, predicate: (String) -> Boolean): View? =
         findView(view) { it.isShown && it is TextView && predicate(it.text.toString()) }

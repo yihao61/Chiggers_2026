@@ -32,6 +32,48 @@ class MultilingualCommandTest {
     }
 
     @Test
+    fun tamilUsesWholeCommandsAndSupportsTheDeliveryFlow() {
+        val language = RiderLanguage.TAMIL
+        assertEquals(Command.WAKE_ONLY, CommandParser.parse("ஓட்டுநர்", false, language))
+        assertEquals(Command.NONE, CommandParser.parse("ஏற்று", false, language))
+        assertEquals(Command.ACCEPT, CommandParser.parse("ஓட்டுநர், ஏற்று", false, language))
+        assertEquals(Command.ACCEPT, CommandParser.parse("driver sari", false, language))
+        assertEquals(Command.REJECT, CommandParser.parse("ஓட்டுநர், வேண்டாம்", false, language))
+        assertEquals(Command.UNCLEAR, CommandParser.parse("ஓட்டுநர், ஏற்று. வேண்டாம்.", false, language))
+        assertEquals(Command.PICKED_UP, CommandParser.parse("ஓட்டுநர், எடுத்துவிட்டேன்", false, language))
+        assertEquals(Command.CONFIRM_DELIVERY, CommandParser.parse("விநியோகத்தை உறுதிசெய்", true, language))
+    }
+
+    @Test
+    fun mainBranchWakeWordsFitTheExistingWholePhraseParser() {
+        assertEquals(Command.ACCEPT, CommandParser.parse("司机接单", false, RiderLanguage.MANDARIN))
+        assertEquals(Command.REJECT, CommandParser.parse("司机不要", false, RiderLanguage.MANDARIN))
+        assertEquals(Command.ACCEPT, CommandParser.parse("pemandu terima", false, RiderLanguage.MALAY))
+    }
+
+    @Test
+    fun strictnessDoesNotTurnFuzzyOrConflictingCommandsIntoAccepts() {
+        assertEquals(Command.ACCEPT, CommandParser.parse("Rider, please accept", false, strictness = Strictness.STRICT))
+        assertEquals(Command.UNCLEAR, CommandParser.parse("Rider, except", false, strictness = Strictness.STRICT))
+        assertEquals(Command.ACCEPT, CommandParser.parse("Rider, except", false))
+        assertEquals(Command.ACCEPT, CommandParser.parse("write a set", false))
+        assertEquals(Command.NONE, CommandParser.parse("wider reject", false))
+        assertEquals(Command.REJECT, CommandParser.parse("wider reject", false, strictness = Strictness.RELAXED))
+        for (level in Strictness.entries) {
+            val ambiguous = listOf(
+                "Rider, ASAP", "Rider, accent", "Rider, asset", "Rider, take your time", "Rider, accept. Actually, don't accept."
+            )
+            for (phrase in ambiguous) {
+                assertEquals(phrase, Command.UNCLEAR, CommandParser.parse(phrase, false, strictness = level))
+            }
+            assertEquals(
+                Command.UNCLEAR,
+                CommandParser.resolve(listOf("Rider, accept", "Rider, reject"), false, RiderLanguage.ENGLISH, level).command
+            )
+        }
+    }
+
+    @Test
     fun forwardsOnlyEligibleUnambiguousSentences() {
         val english = RiderLanguage.ENGLISH
         val indirect = "um i'd like to accept this order"

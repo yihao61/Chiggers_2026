@@ -14,6 +14,12 @@ fun formatCents(cents: Long): String = String.format(Locale.US, "$%d.%02d", cent
 enum class OrderStatus { PENDING, ACCEPTED, REJECTED, EXPIRED }
 enum class DeliveryStage { PICKUP, DROPOFF, DELIVERED }
 
+internal enum class DeliveryApp(val label: String, val color: Int) {
+    GRAB("Grab", 0xFF6DE8A4.toInt()),
+    FOODPANDA("foodpanda", 0xFFFF96BE.toInt()),
+    DELIVEROO("Deliveroo", 0xFF6DE1DD.toInt())
+}
+
 internal enum class TravelMode(val mapsValue: String) {
     BICYCLE("bicycling"),
     MOTORBIKE("two-wheeler")
@@ -124,19 +130,23 @@ class OrderDb(context: Context, databaseName: String = "orders.db") :
                 "WHERE status = 'ACCEPTED' AND delivery_stage IN ('PICKUP', 'DROPOFF') LIMIT 1", null
         ).use { if (it.moveToFirst()) Delivery(it.order(), DeliveryStage.valueOf(it.getString(7))) else null }
 
-    fun finish(id: Long, status: OrderStatus): Boolean {
+    fun finish(id: Long, status: OrderStatus, platform: String? = null): Boolean {
         require(status != OrderStatus.PENDING)
         return writableDatabase.update(
-            "orders", ContentValues().apply { put("status", status.name) },
+            "orders", ContentValues().apply {
+                put("status", status.name)
+                if (platform != null) put("platform", platform)
+            },
             "id = ? AND status = 'PENDING'", arrayOf(id.toString())
         ) == 1
     }
 
-    fun acceptForDelivery(id: Long): Boolean =
+    fun acceptForDelivery(id: Long, platform: String? = null): Boolean =
         writableDatabase.update(
             "orders", ContentValues().apply {
                 put("status", OrderStatus.ACCEPTED.name)
                 put("delivery_stage", DeliveryStage.PICKUP.name)
+                if (platform != null) put("platform", platform)
             },
             "id = ? AND status = 'PENDING' AND NOT EXISTS (" +
                 "SELECT 1 FROM orders WHERE status = 'ACCEPTED' AND delivery_stage IN ('PICKUP', 'DROPOFF'))",
