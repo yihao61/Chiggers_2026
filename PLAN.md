@@ -45,7 +45,7 @@ Set the owner when a task is claimed. The file column lists each workstream's st
 
 ### 4. Voice
 
-- [ ] Apply the selected language to the recognizer and spoken order prompts. When switching languages, restart listening cleanly and verify that callbacks from the previous session cannot affect the current order. Show which language is active if a speech service falls back.
+- [x] Apply the selected language to the recognizer and spoken order prompts. When switching languages, restart listening cleanly and verify that callbacks from the previous session cannot affect the current order. Show which language is active if a speech service falls back.
 - [ ] Verify on a real Android phone with the built-in speaker/mic and a headset, in quiet and with background noise. Check beep-to-command timing, repeat playback, microphone recovery, and that the app's own speech leaves the order pending.
 - [x] Exercise missing microphone permission, unavailable speech services, and network loss. Report how the screen and tap controls behave so the team can agree on any changes to button-only use.
 
@@ -75,9 +75,11 @@ Set the owner when a task is claimed. The file column lists each workstream's st
 
 ## Verification on `zl`
 
-- The debug build, 13 JVM tests, and six Android 17 (API 37) emulator tests passed. The activity tests cover conflicting final transcripts, repeat timing, a language change, a tap during classification, and replies after timeout or shift end. [Activity regression tests](app/src/androidTest/java/com/example/ridervoice/OrderFlowInstrumentedTest.kt)
+- The debug build, 13 JVM tests, and seven Android 17 (API 37) emulator tests passed. The activity tests cover conflicting final transcripts, repeat timing, a language change, a tap during classification, and replies after timeout or shift end. [Activity regression tests](app/src/androidTest/java/com/example/ridervoice/OrderFlowInstrumentedTest.kt)
 - The 320 dp emulator layout at 200% text size displayed the complete fee, distance, timer, pickup, drop-off, and both decision buttons. Denying microphone permission kept the buttons usable. The installed app showed $7.20 after accepting and relaunching, then reset to eight pending orders and $0.00. The SQLite test also verified two accepted orders, one rejected order, one timed-out order, and persistence across reopening the database. [SQLite regression test](app/src/androidTest/java/com/example/ridervoice/OrderDbInstrumentedTest.kt)
 - The emulator showed a network warning while offline, and Reject persisted. With both speech-service apps temporarily disabled, Accept persisted and earned $5.40. The emulator settings were restored.
+- The recognizer regression used synthetic callbacks to verify that switching languages requests zh-CN, falling back requests zh-TW, and callbacks from retired sessions cannot reach the order flow after a switch, a fallback, or a stop. [Recognizer regression test](app/src/androidTest/java/com/example/ridervoice/voice/VoiceRecognitionInstrumentedTest.kt)
+- The rebuilt APK reached Listening with the emulator’s English recognizer using en-SG and reported an en-GB playback voice.
 - The emulator used zh-CN and ms-MY playback voices. Its recognition service reported both languages unavailable, so spoken-command recognition for those languages remains part of the phone pass.
 - The sentence-classifier checks use the local placeholder and synthetic responses. Live Firebase and Gemini setup is deferred.
 - The physical-phone pass and fluent Mandarin and Malay review are deferred. Check the built-in mic and speaker, headset, quiet and noisy conditions, recognition during language changes, and whether playback leaves orders pending. [Demo verification](#demo-verification)

@@ -21,10 +21,32 @@ data class VoiceStatus(
     val recognitionBlocked: Boolean = false
 )
 
-class Voice(
+internal interface RecognitionSession {
+    fun start(intent: Intent, listener: RecognitionListener)
+    fun close()
+}
+
+private fun openAndroidRecognizer(context: Context): RecognitionSession? {
+    if (!SpeechRecognizer.isRecognitionAvailable(context)) return null
+    val recognizer = SpeechRecognizer.createSpeechRecognizer(context)
+    return object : RecognitionSession {
+        override fun start(intent: Intent, listener: RecognitionListener) {
+            recognizer.setRecognitionListener(listener)
+            recognizer.startListening(intent)
+        }
+
+        override fun close() {
+            recognizer.cancel()
+            recognizer.destroy()
+        }
+    }
+}
+
+internal class Voice(
     private val context: Context,
     initialLanguage: RiderLanguage,
     private val onHeard: (List<String>) -> Unit,
+    private val openRecognizer: (Context) -> RecognitionSession? = ::openAndroidRecognizer,
     private val onStatus: (VoiceStatus) -> Unit
 ) {
     private val handler = Handler(Looper.getMainLooper())
@@ -36,7 +58,7 @@ class Voice(
     private var speechTimeout: Runnable? = null
     private var released = false
 
-    private var recognizer: SpeechRecognizer? = null
+    private var recognizer: RecognitionSession? = null
     private var recognitionTag: String? = null
     private var recognitionIndex = 0
     private var micWanted = false
@@ -161,31 +183,28 @@ class Voice(
     private fun retireRecognizer() {
         val previous = recognizer
         recognizer = null
-        if (previous != null) {
-            previous.cancel()
-            previous.destroy()
-        }
+        previous?.close()
     }
 
     private fun startListening() {
         if (!micWanted || recognizer != null) return
-        if (!SpeechRecognizer.isRecognitionAvailable(context)) {
-            recognitionTag = null
-            recognitionBlocked = true
-            notice = "Speech recognition unavailable. Use the buttons."
-            publish()
-            return
-        }
         val tag = language.localeTags[recognitionIndex]
         try {
-            val attempt = SpeechRecognizer.createSpeechRecognizer(context)
+            val attempt = openRecognizer(context)
+            if (attempt == null) {
+                recognitionTag = null
+                recognitionBlocked = true
+                notice = "Speech recognition unavailable. Use the buttons."
+                publish()
+                return
+            }
             recognizer = attempt
-            attempt.setRecognitionListener(listener(attempt, tag))
-            attempt.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, tag)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
-            })
+            }
+            attempt.start(intent, listener(attempt, tag))
         } catch (_: SecurityException) {
             stopListening()
             recognitionTag = null
@@ -203,7 +222,7 @@ class Voice(
         handler.postDelayed(startMic, delay)
     }
 
-    private fun listener(attempt: SpeechRecognizer, tag: String) = object : RecognitionListener {
+    private fun listener(attempt: RecognitionSession, tag: String) = object : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) {
             if (recognizer !== attempt) return
             recognitionTag = tag
