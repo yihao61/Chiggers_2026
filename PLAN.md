@@ -2,14 +2,9 @@
 
 Rider Voice is built around quick order decisions and a hands-free delivery workflow. The rider can read price, route, and time remaining in one glance, hear an order, then accept, reject, or repeat it by voice. The tap controls remain available as a fallback.
 
-## Branch integration
-
-- [x] Codex on `zl` integrated `main` into the delivery workflow. Settings include delivery apps and voice strictness, Tamil uses the shared app and speech language, and sentence matching stays on-device.
-- The debug APK, 17 JVM tests, and 10 Android 17 (API 37) emulator tests passed. Coverage includes the decision deadline, late replies, persisted app settings and branding, completed-delivery earnings, recognizer session isolation, and upgrade from the original orders database. Physical-phone audio and fluent-speaker review remain open. [Activity tests](app/src/androidTest/java/com/example/ridervoice/OrderFlowInstrumentedTest.kt), [SQLite tests](app/src/androidTest/java/com/example/ridervoice/OrderDbInstrumentedTest.kt), [recognizer tests](app/src/androidTest/java/com/example/ridervoice/voice/VoiceRecognitionInstrumentedTest.kt)
-
 ## Voice-first rider workflow
 
-Owner: Codex on `zl` (rider UI, order intake and persistence, voice controls, and app flow).
+rider UI, order intake and persistence, voice controls, and app flow.
 
 - [x] Use hard-coded orders through the local store while Firebase is a placeholder, and preserve order and delivery history.
 - [x] Give riders a focused shift screen and an at-a-glance layout for offers and the active delivery.
@@ -18,32 +13,25 @@ Owner: Codex on `zl` (rider UI, order intake and persistence, voice controls, an
 
 The debug APK assembled. An isolated Android emulator preview showed the shift home, live offer, pickup, drop-off, and confirmation screens. A delivery reopened at the saved drop-off stage and credited its $7.20 fee after confirmation. Voice validation on a physical device and Firebase integration are deferred.
 
-- [x] Codex on `zl`: Show accepted and rejected offers in rider history, and keep the pending dispatch queue internal. Debug APK build and SQLite history checks passed.
+- [x] Show accepted and rejected offers in rider history, and keep the pending dispatch queue internal. Debug APK build and SQLite history checks passed.
 
-- [ ] Codex on zl: Add a unified app language and debug dataset reset for the rider settings.
-
-## Repository layout
-
-- [x] **Codex:** Verify the Markdown links and build instructions after moving the Android project to the repository root. All relative links resolve, and the Windows debug build and unit tests pass.
+- [x] Add a unified app language and debug dataset reset for the rider settings.
 
 ## First task · Prevent false accepts
 
-Owner: Codex on `zl` (parser and activity-flow regression checks).
+parser and activity-flow regression checks.
 
 - [x] **Languages + Orders and testing:** Fix [CommandParser.kt](app/src/main/java/com/example/ridervoice/ai/CommandParser.kt) before expanding vocabulary or enabling Gemini. Match deliberate short commands and approved phrases. Check the whole utterance for context, negation, or conflicting intent before treating it as an accept.
 - [x] Add regression tests for “Rider, take your time,” “we should take a break” inside the wake window, and a correction beyond the first four words, such as “Rider, I think I’ll accept. Actually, don’t accept.” Verify that ambiguous phrases leave the order pending, explicit commands and “Rider, except” still work, and “accept” outside the wake window stays ignored. Exercise conflicting recognition alternatives in the activity flow.
 
-## Workstream ownership
-
-Set the owner when a task is claimed. The file column lists each workstream's starting point.
 
 | Workstream | Owner | Starting point |
 | --- | --- | --- |
-| UI | Codex on `zl` | [`ui/RiderScreen.kt`](app/src/main/java/com/example/ridervoice/ui/RiderScreen.kt) |
-| AI sentences | Codex on `zl` | [`ai/AiInterpreter.kt`](app/src/main/java/com/example/ridervoice/ai/AiInterpreter.kt) |
-| Languages | Codex on `zl` | [`voice/RiderLanguage.kt`](app/src/main/java/com/example/ridervoice/voice/RiderLanguage.kt) and [`ai/CommandParser.kt`](app/src/main/java/com/example/ridervoice/ai/CommandParser.kt) |
-| Voice | Codex on `zl` | [`voice/Voice.kt`](app/src/main/java/com/example/ridervoice/voice/Voice.kt) |
-| Orders and testing | Codex on `zl` | [`orders/Orders.kt`](app/src/main/java/com/example/ridervoice/orders/Orders.kt) and device testing |
+| UI | - | [`ui/RiderScreen.kt`](app/src/main/java/com/example/ridervoice/ui/RiderScreen.kt) |
+| AI sentences | - | [`ai/AiInterpreter.kt`](app/src/main/java/com/example/ridervoice/ai/AiInterpreter.kt) |
+| Languages | - | [`voice/RiderLanguage.kt`](app/src/main/java/com/example/ridervoice/voice/RiderLanguage.kt) and [`ai/CommandParser.kt`](app/src/main/java/com/example/ridervoice/ai/CommandParser.kt) |
+| Voice | - | [`voice/Voice.kt`](app/src/main/java/com/example/ridervoice/voice/Voice.kt) |
+| Orders and testing | - | [`orders/Orders.kt`](app/src/main/java/com/example/ridervoice/orders/Orders.kt) and device testing |
 
 ### 1. UI
 
@@ -93,7 +81,7 @@ Set the owner when a task is claimed. The file column lists each workstream's st
 | Change language, try the approved wake and command phrases, then repeat with a headset and background noise | The selected or fallback language is clear. The app uses the corresponding voice and parser settings, and uncertain speech leaves the decision with the rider. |
 | Accept two orders, reject one, time out on one, restart the app, then reset | Counts and accepted-only earnings survive restart. Reset restores the seed orders and zeroes the demo totals. |
 
-## Verification on `zl`
+## Verification
 
 - The debug build, 13 JVM tests, and seven Android 17 (API 37) emulator tests passed. The activity tests cover conflicting final transcripts, repeat timing, a language change, a tap during classification, and replies after timeout or shift end. [Activity regression tests](app/src/androidTest/java/com/example/ridervoice/OrderFlowInstrumentedTest.kt)
 - The 320 dp emulator layout at 200% text size displayed the complete fee, distance, timer, pickup, drop-off, and both decision buttons. Denying microphone permission kept the buttons usable. The installed app showed $7.20 after accepting and relaunching, then reset to eight pending orders and $0.00. The SQLite test also verified two accepted orders, one rejected order, one timed-out order, and persistence across reopening the database. [SQLite regression test](app/src/androidTest/java/com/example/ridervoice/OrderDbInstrumentedTest.kt)
