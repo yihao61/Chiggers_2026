@@ -14,162 +14,253 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import java.util.Locale
 
-// JOB: talking (text-to-speech) and listening (speech recognition).
+data class VoiceStatus(
+    val recognitionTag: String?,
+    val speechTag: String?,
+    val notice: String?,
+    val recognitionBlocked: Boolean = false
+)
 
 class Voice(
     private val context: Context,
-    /** Called with the phone's best guesses after the rider finishes a phrase. */
+    initialLanguage: RiderLanguage,
     private val onHeard: (List<String>) -> Unit,
-    /** Short text to show on screen, such as what the mic is picking up. */
-    private val onInfo: (String) -> Unit
+    private val onStatus: (VoiceStatus) -> Unit
 ) {
-    /** The language the mic listens for. Examples: en-SG, cmn-Hans-CN, ms-MY, ta-IN */
-    var language = "en-SG"
-
     private val handler = Handler(Looper.getMainLooper())
-    private var tts: TextToSpeech? = null
+    private var language = initialLanguage
     private var ttsReady = false
+    private var speechTag: String? = null
     private var speechId = 0
     private var afterSpeech: (() -> Unit)? = null
+    private var speechTimeout: Runnable? = null
+    private var released = false
 
     private var recognizer: SpeechRecognizer? = null
+    private var recognitionTag: String? = null
+    private var recognitionIndex = 0
     private var micWanted = false
+    private var notice: String? = null
+    private var recognitionBlocked = false
     private val startMic = Runnable { startListening() }
-    private val tone by lazy {
-        try { ToneGenerator(AudioManager.STREAM_MUSIC, 80) } catch (e: RuntimeException) { null }
+    private val tone = lazy {
+        runCatching { ToneGenerator(AudioManager.STREAM_MUSIC, 80) }.getOrNull()
+    }
+
+    private val tts = TextToSpeech(context) { result ->
+        handler.post {
+            if (!released) {
+                ttsReady = result == TextToSpeech.SUCCESS
+                applySpeechLanguage()
+            }
+        }
     }
 
     init {
-        tts = TextToSpeech(context) { result ->
-            ttsReady = result == TextToSpeech.SUCCESS
-            if (ttsReady) tts?.setLanguage(Locale.UK)
-        }
-        tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(id: String?) {}
-            override fun onDone(id: String?) { handler.post { speechFinished(id) } }
+        tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(id: String?) = Unit
+            override fun onDone(id: String?) {
+                handler.post { finishSpeech(id) }
+            }
             @Deprecated("Required by Android")
-            override fun onError(id: String?) { handler.post { speechFinished(id) } }
+            override fun onError(id: String?) {
+                handler.post { finishSpeech(id, "Speech playback unavailable") }
+            }
         })
     }
 
-    // ── Talking ──
+    fun selectLanguage(selected: RiderLanguage) {
+        if (language == selected) return
+        stopAll()
+        language = selected
+        recognitionIndex = 0
+        applySpeechLanguage()
+    }
 
-    /** Says the text, then runs "then". The mic is off while talking, so the app can't hear itself. */
+    private fun applySpeechLanguage() {
+        speechTag = if (ttsReady) language.localeTags.firstNotNullOfOrNull { tag ->
+            val locale = Locale.forLanguageTag(tag)
+            if (tts.setLanguage(locale) < TextToSpeech.LANG_AVAILABLE) null
+            else tts.voice?.locale?.toLanguageTag() ?: tag
+        } else null
+        publish()
+    }
+
     fun say(text: String, then: () -> Unit) {
         stopListening()
+        cancelSpeech()
+        val id = speechId.toString()
         afterSpeech = then
-        val id = (++speechId).toString()
-        val ok = ttsReady && tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, id) == TextToSpeech.SUCCESS
-        if (!ok) handler.postDelayed({ speechFinished(id) }, 1_500)
+        val spoken = speechTag != null &&
+            tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, id) == TextToSpeech.SUCCESS
+        val timeout = Runnable {
+            tts.stop()
+            finishSpeech(id, if (spoken) "Speech playback timed out" else "Speech playback unavailable")
+        }
+        speechTimeout = timeout
+        handler.postDelayed(timeout, if (spoken) 20_000 else 0)
+    }
+
+    private fun finishSpeech(id: String?, error: String? = null) {
+        if (id != speechId.toString()) return
+        val next = afterSpeech ?: return
+        afterSpeech = null
+        speechTimeout?.let(handler::removeCallbacks)
+        speechTimeout = null
+        if (error != null) {
+            notice = error
+            publish()
+        }
+        next()
+    }
+
+    private fun cancelSpeech() {
+        speechId++
+        afterSpeech = null
+        speechTimeout?.let(handler::removeCallbacks)
+        speechTimeout = null
+        tts.stop()
     }
 
     fun beep() {
-        tone?.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
+        tone.value?.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
     }
 
-    private fun speechFinished(id: String?) {
-        if (id != speechId.toString()) return
-        val next = afterSpeech
-        afterSpeech = null
-        next?.invoke()
-    }
-
-    // ── Listening ──
-
-    /** Keeps listening until stopListening() is called. Call it again after handling each phrase. */
     fun listen() {
         micWanted = true
-        restartMic(300)
+        retry(300)
     }
 
     fun stopListening() {
         micWanted = false
         handler.removeCallbacks(startMic)
-        recognizer?.cancel()
+        retireRecognizer()
     }
 
-    /** Stops everything: talking, listening and anything waiting to happen. */
     fun stopAll() {
-        afterSpeech = null
-        handler.removeCallbacksAndMessages(null)
-        tts?.stop()
+        cancelSpeech()
         stopListening()
+        recognitionTag = null
+        recognitionBlocked = false
+        notice = null
+        publish()
     }
 
     fun release() {
+        released = true
         stopAll()
-        recognizer?.destroy()
-        tts?.shutdown()
-        tone?.release()
+        handler.removeCallbacksAndMessages(null)
+        tts.shutdown()
+        if (tone.isInitialized()) tone.value?.release()
+    }
+
+    private fun publish() {
+        if (!released) onStatus(VoiceStatus(recognitionTag, speechTag, notice, recognitionBlocked))
+    }
+
+    private fun retireRecognizer() {
+        val previous = recognizer
+        recognizer = null
+        if (previous != null) {
+            previous.cancel()
+            previous.destroy()
+        }
     }
 
     private fun startListening() {
-        if (!micWanted) return
+        if (!micWanted || recognizer != null) return
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
-            onInfo("No speech service on this phone. Install or update the Google app.")
+            recognitionTag = null
+            recognitionBlocked = true
+            notice = "Speech recognition unavailable. Use the buttons."
+            publish()
             return
         }
-        val r = recognizer ?: SpeechRecognizer.createSpeechRecognizer(context).also {
-            it.setRecognitionListener(listener)
-            recognizer = it
+        val tag = language.localeTags[recognitionIndex]
+        try {
+            val attempt = SpeechRecognizer.createSpeechRecognizer(context)
+            recognizer = attempt
+            attempt.setRecognitionListener(listener(attempt, tag))
+            attempt.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, tag)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+            })
+        } catch (_: SecurityException) {
+            stopListening()
+            recognitionTag = null
+            recognitionBlocked = true
+            notice = "Microphone permission unavailable. Use the buttons."
+            publish()
+        } catch (_: IllegalStateException) {
+            handleRecognitionError(SpeechRecognizer.ERROR_CLIENT)
         }
-        r.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
-        })
     }
 
-    /** Android stops listening after each phrase or silence, so we keep restarting it. */
-    private fun restartMic(delay: Long) {
+    private fun retry(delay: Long) {
         if (!micWanted) return
         handler.removeCallbacks(startMic)
         handler.postDelayed(startMic, delay)
     }
 
-    private val listener = object : RecognitionListener {
-        override fun onResults(results: Bundle?) {
-            if (!micWanted) return
-            val options = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
-            if (options.isEmpty()) { restartMic(150); return }
-            onInfo("Heard: ${options.first()}")
-            onHeard(options)
+    private fun listener(attempt: SpeechRecognizer, tag: String) = object : RecognitionListener {
+        override fun onReadyForSpeech(params: Bundle?) {
+            if (recognizer !== attempt) return
+            recognitionTag = tag
+            recognitionBlocked = false
+            notice = null
+            publish()
         }
 
-        // Only shown on screen. We wait for the full phrase before acting on it.
-        override fun onPartialResults(partial: Bundle?) {
-            val text = partial?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-            if (micWanted && !text.isNullOrBlank()) onInfo("Hearing: $text")
+        override fun onResults(results: Bundle?) {
+            if (recognizer !== attempt) return
+            val options = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
+            retireRecognizer()
+            if (options.isEmpty()) retry(250) else onHeard(options)
         }
 
         override fun onError(error: Int) {
-            if (!micWanted) return
-            when (error) {
-                SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> restartMic(150)
-                SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> {
-                    onInfo("No internet for speech recognition")
-                    restartMic(1_500)
-                }
-                12, 13 -> {
-                    onInfo("$language isn't available on this phone. Using English.")
-                    language = "en-US"
-                    restartMic(500)
-                }
-                else -> {
-                    onInfo("Mic restarting (error $error)")
-                    recognizer?.destroy()
-                    recognizer = null
-                    restartMic(1_000)
-                }
-            }
+            if (recognizer === attempt) handleRecognitionError(error)
         }
 
-        override fun onReadyForSpeech(params: Bundle?) {}
-        override fun onBeginningOfSpeech() {}
-        override fun onRmsChanged(rmsdB: Float) {}
-        override fun onBufferReceived(buffer: ByteArray?) {}
-        override fun onEndOfSpeech() {}
-        override fun onEvent(eventType: Int, params: Bundle?) {}
+        override fun onPartialResults(partial: Bundle?) = Unit
+        override fun onBeginningOfSpeech() = Unit
+        override fun onRmsChanged(rmsdB: Float) = Unit
+        override fun onBufferReceived(buffer: ByteArray?) = Unit
+        override fun onEndOfSpeech() = Unit
+        override fun onEvent(eventType: Int, params: Bundle?) = Unit
+    }
+
+    private fun handleRecognitionError(error: Int) {
+        retireRecognizer()
+        if (error != SpeechRecognizer.ERROR_NO_MATCH && error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+            recognitionBlocked = true
+        }
+        when (error) {
+            SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> retry(250)
+            SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> {
+                notice = "Recognition network unavailable. Use the buttons."
+                retry(1_500)
+            }
+            SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> {
+                recognitionTag = null
+                if (recognitionIndex + 1 < language.localeTags.size) {
+                    recognitionIndex++
+                    notice = "Trying recognition in ${language.localeTags[recognitionIndex]}."
+                    retry(250)
+                } else {
+                    notice = "Recognition unavailable for ${language.label}. Use the buttons."
+                }
+            }
+            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
+                recognitionTag = null
+                notice = "Microphone unavailable. Use the buttons."
+            }
+            else -> {
+                notice = "Reconnecting speech recognition. Use the buttons."
+                retry(1_000)
+            }
+        }
+        publish()
     }
 }

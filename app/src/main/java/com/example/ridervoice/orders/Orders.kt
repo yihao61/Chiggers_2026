@@ -4,9 +4,20 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import com.example.ridervoice.voice.RiderLanguage
 import java.util.Locale
 
-// JOB: the demo orders and the database.
+fun formatCents(cents: Long): String = String.format(Locale.US, "$%d.%02d", cents / 100, cents % 100)
+
+enum class OrderStatus { PENDING, ACCEPTED, REJECTED, EXPIRED }
+
+data class OrderTotals(
+    val accepted: Int,
+    val rejected: Int,
+    val expired: Int,
+    val pending: Int,
+    val earnedCents: Long
+)
 
 data class Order(
     val id: Long,
@@ -17,18 +28,14 @@ data class Order(
     val feeCents: Int,
     val distanceM: Int
 ) {
-    val fee: String get() = String.format(Locale.US, "$%d.%02d", feeCents / 100, feeCents % 100)
+    val fee: String get() = formatCents(feeCents.toLong())
     val km: String get() = String.format(Locale.US, "%.1f km", distanceM / 1000.0)
 
-    /** Kept short on purpose: less talking means less distraction. */
-    fun spoken(): String {
-        val cents = if (feeCents % 100 == 0) "" else " ${feeCents % 100}"
-        val kmWords = String.format(Locale.US, "%.1f", distanceM / 1000.0)
-        return "$platform order. ${feeCents / 100} dollars$cents. $kmWords kilometres. $pickup to $dropoff."
-    }
+    fun spoken(language: RiderLanguage): String = language.announce(platform, feeCents, distanceM, pickup, dropoff)
 }
 
-class OrderDb(context: Context) : SQLiteOpenHelper(context, "orders.db", null, 1) {
+class OrderDb(context: Context, databaseName: String = "orders.db") :
+    SQLiteOpenHelper(context, databaseName, null, 1) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -39,17 +46,19 @@ class OrderDb(context: Context) : SQLiteOpenHelper(context, "orders.db", null, 1
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        db.execSQL("DROP TABLE IF EXISTS orders")
-        onCreate(db)
+        error("Missing orders database migration from $oldVersion to $newVersion")
     }
 
-    /** Your demo orders. Edit these, then tap "Reset demo" in the app. */
+    /** Existing installations keep their orders until the rider explicitly resets the demo. */
     private fun seed(db: SQLiteDatabase) {
         add(db, "Green", "Ah Hock Chicken Rice", "Bedok", "Tampines", 720, 3200)
         add(db, "Pink", "Mama Prata Corner", "Punggol", "Sengkang", 540, 2100)
         add(db, "Green", "Wok This Way", "Toa Payoh", "Bishan", 600, 2800)
         add(db, "Pink", "Bubble Tea Lab", "Clementi", "Tuas", 980, 14500)
         add(db, "Green", "Satay Station", "Hougang", "Serangoon", 650, 3000)
+        add(db, "Pink", "Joo Chiat Noodle Bar", "Joo Chiat", "Marine Parade", 425, 1200)
+        add(db, "Green", "Northpoint Bento", "Yishun", "Sembawang", 815, 3700)
+        add(db, "Pink", "Holland Village Bakery", "Holland Village", "Bukit Timah", 1045, 5200)
     }
 
     private fun add(
@@ -63,7 +72,7 @@ class OrderDb(context: Context) : SQLiteOpenHelper(context, "orders.db", null, 1
             put("dropoff", dropoff)
             put("fee_cents", feeCents)
             put("distance_m", distanceM)
-            put("status", "PENDING")
+            put("status", OrderStatus.PENDING.name)
         })
     }
 
@@ -79,20 +88,37 @@ class OrderDb(context: Context) : SQLiteOpenHelper(context, "orders.db", null, 1
             )
         }
 
-    fun setStatus(id: Long, status: String) {
-        writableDatabase.update(
-            "orders", ContentValues().apply { put("status", status) }, "id = ?", arrayOf(id.toString())
-        )
+    fun finish(id: Long, status: OrderStatus): Boolean {
+        require(status != OrderStatus.PENDING)
+        return writableDatabase.update(
+            "orders", ContentValues().apply { put("status", status.name) },
+            "id = ? AND status = 'PENDING'", arrayOf(id.toString())
+        ) == 1
     }
 
-    fun count(status: String): Int =
-        readableDatabase.rawQuery("SELECT COUNT(*) FROM orders WHERE status = ?", arrayOf(status)).use { c ->
-            c.moveToFirst()
-            c.getInt(0)
-        }
+    fun totals(): OrderTotals = readableDatabase.rawQuery(
+        """
+        SELECT COUNT(CASE WHEN status = 'ACCEPTED' THEN 1 END),
+               COUNT(CASE WHEN status = 'REJECTED' THEN 1 END),
+               COUNT(CASE WHEN status = 'EXPIRED' THEN 1 END),
+               COUNT(CASE WHEN status = 'PENDING' THEN 1 END),
+               COALESCE(SUM(CASE WHEN status = 'ACCEPTED' THEN fee_cents END), 0)
+        FROM orders
+        """.trimIndent(), null
+    ).use { c ->
+        c.moveToFirst()
+        OrderTotals(c.getInt(0), c.getInt(1), c.getInt(2), c.getInt(3), c.getLong(4))
+    }
 
     fun reset() {
-        writableDatabase.delete("orders", null, null)
-        seed(writableDatabase)
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.delete("orders", null, null)
+            seed(db)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
     }
 }

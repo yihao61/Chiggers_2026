@@ -1,48 +1,129 @@
 package com.example.ridervoice.ai
 
+import com.example.ridervoice.voice.RiderLanguage
 import java.util.Locale
 
 enum class Command { ACCEPT, REJECT, REPEAT, WAKE_ONLY, UNCLEAR, NONE }
 
+data class SentenceCandidate(val text: String, val language: RiderLanguage, val intent: Command)
+
+data class SpeechDecision(val command: Command, val sentence: SentenceCandidate? = null)
+
 object CommandParser {
-    private val wake = setOf("rider", "ryder", "writer", "raider")
-    private val wakeIntroductions = setOf("hey", "ok", "okay")
-    private val words = Regex("[\\p{L}\\p{M}\\p{N}]+(?:'[\\p{L}\\p{M}\\p{N}]+)*")
-    private val accept = setOf(
-        "accept", "accept it", "accept the order", "except", "yes", "take it", "take the order",
-        "i'll accept", "i'll accept the order", "i will accept", "i will accept the order"
+    private data class Phrases(
+        val wake: List<String>,
+        val introductions: List<String>,
+        val accept: Set<String>,
+        val reject: Set<String>,
+        val repeat: Set<String>,
+        val fillers: List<String>,
+        val indirect: Map<String, Command>
     )
-    private val reject = setOf("reject", "reject it", "reject the order", "skip", "decline", "no", "don't accept")
-    private val repeat = setOf("repeat", "repeat it", "repeat the order", "again")
 
-    /** A command starts with a wake address or follows an earlier wake within its window. */
-    fun parse(text: String, awake: Boolean): Command {
-        val tokens = words.findAll(text.lowercase(Locale.US).replace('’', '\''))
-            .map { it.value }
-            .toList()
-        if (tokens.isEmpty()) return Command.NONE
+    private val vocabularies = mapOf(
+        RiderLanguage.ENGLISH to Phrases(
+            listOf("rider", "ryder", "writer", "raider"), listOf("hey", "ok", "okay"),
+            setOf(
+                "accept", "accept it", "accept the order", "except", "yes", "take it", "take the order",
+                "i'll accept", "i'll accept the order", "i will accept", "i will accept the order"
+            ),
+            setOf("reject", "reject it", "reject the order", "skip", "decline", "no", "don't accept", "dont accept"),
+            setOf("repeat", "repeat it", "repeat the order", "again"),
+            listOf("um", "uh", "well"),
+            mapOf(
+                "i'd like to accept this order" to Command.ACCEPT,
+                "i want to take this order" to Command.ACCEPT,
+                "could you accept this order for me" to Command.ACCEPT,
+                "this one quite far leh next one please" to Command.REJECT,
+                "i'd rather skip this order" to Command.REJECT,
+                "could you read the order again" to Command.REPEAT
+            )
+        ),
+        RiderLanguage.MANDARIN to Phrases(
+            listOf("小骑手", "小騎手", "骑手", "騎手", "rider"), listOf("嗨"),
+            setOf("接单", "接單", "接受订单", "接受訂單", "确认接单", "確認接單"),
+            setOf("拒单", "拒單", "跳过", "跳過", "不要接单", "不要接單"),
+            setOf("重复", "重複", "再说一遍", "再說一遍", "再念一遍"),
+            listOf("嗯", "呃"),
+            mapOf(
+                "我想接这个订单" to Command.ACCEPT,
+                "我想接這個訂單" to Command.ACCEPT,
+                "这单太远了换下一单吧" to Command.REJECT,
+                "這單太遠了換下一單吧" to Command.REJECT,
+                "可以再念一遍订单吗" to Command.REPEAT,
+                "可以再念一遍訂單嗎" to Command.REPEAT
+            )
+        ),
+        RiderLanguage.MALAY to Phrases(
+            listOf("rider", "penunggang"), listOf("hai", "hei"),
+            setOf("terima", "terima pesanan", "terima tempahan", "ambil pesanan ini"),
+            setOf("tolak", "tolak pesanan", "langkau", "jangan terima"),
+            setOf("ulang", "ulang pesanan", "baca semula"),
+            listOf("erm", "emm"),
+            mapOf(
+                "saya mahu menerima pesanan ini" to Command.ACCEPT,
+                "pesanan ini terlalu jauh pilih yang seterusnya" to Command.REJECT,
+                "boleh bacakan butiran pesanan sekali lagi" to Command.REPEAT
+            )
+        )
+    )
 
-        val wakeIndex = if (tokens.first() in wakeIntroductions) 1 else 0
-        val hasWakeAddress = tokens.getOrNull(wakeIndex) in wake
-        if (!hasWakeAddress && !awake) return Command.NONE
+    private val words = Regex("[\\p{L}\\p{M}\\p{N}]+(?:'[\\p{L}\\p{M}\\p{N}]+)*")
+    private val ignored = SpeechDecision(Command.NONE)
+    private val unclear = SpeechDecision(Command.UNCLEAR)
 
-        val commandWords = if (hasWakeAddress) tokens.drop(wakeIndex + 1) else tokens
-        if (commandWords.isEmpty()) return Command.WAKE_ONLY
+    fun parse(text: String, awake: Boolean, language: RiderLanguage = RiderLanguage.ENGLISH): Command =
+        interpret(text, awake, language).command
 
-        // Match the entire phrase so chatter, conditions, and later corrections cannot accept.
-        val phrase = commandWords.joinToString(" ").removePrefix("please ").removeSuffix(" please")
-        return when (phrase) {
-            in accept -> Command.ACCEPT
-            in reject -> Command.REJECT
-            in repeat -> Command.REPEAT
-            else -> if (hasWakeAddress) Command.UNCLEAR else Command.NONE
+    fun parseAlternatives(options: List<String>, awake: Boolean, language: RiderLanguage = RiderLanguage.ENGLISH): Command =
+        resolve(options, awake, language).command
+
+    fun resolve(options: List<String>, awake: Boolean, language: RiderLanguage): SpeechDecision {
+        val primary = interpret(options.firstOrNull().orEmpty(), awake, language)
+        if (primary == ignored) return ignored
+        val disagree = options.drop(1).any {
+            val alternative = interpret(it, awake, language)
+            alternative.command != primary.command || alternative.sentence?.intent != primary.sentence?.intent
+        }
+        return if (disagree) unclear else primary
+    }
+
+    private fun interpret(text: String, awake: Boolean, language: RiderLanguage): SpeechDecision {
+        val phrases = vocabularies.getValue(language)
+        val separator = if (language == RiderLanguage.MANDARIN) "" else " "
+        val utterance = words.findAll(text.lowercase(Locale.ROOT).replace('’', '\''))
+            .joinToString(separator) { it.value }
+        if (utterance.isEmpty()) return ignored
+
+        val addressed = removePrefix(utterance, phrases.introductions, separator) ?: utterance
+        val afterWake = removePrefix(addressed, phrases.wake, separator)
+        if (afterWake == null && !awake) return ignored
+        val body = afterWake ?: utterance
+        if (body.isEmpty()) return SpeechDecision(Command.WAKE_ONLY)
+
+        val command = when (language) {
+            RiderLanguage.ENGLISH -> body.removePrefix("please ").removeSuffix(" please")
+            RiderLanguage.MANDARIN -> body.removePrefix("请").removePrefix("請")
+            RiderLanguage.MALAY -> body.removePrefix("sila ").removePrefix("tolong ")
+        }
+        return when (command) {
+            in phrases.accept -> SpeechDecision(Command.ACCEPT)
+            in phrases.reject -> SpeechDecision(Command.REJECT)
+            in phrases.repeat -> SpeechDecision(Command.REPEAT)
+            else -> {
+                val sentence = removePrefix(body, phrases.fillers, separator) ?: body
+                val intent = phrases.indirect[sentence]
+                when {
+                    intent != null -> SpeechDecision(Command.UNCLEAR, SentenceCandidate(body, language, intent))
+                    afterWake != null -> unclear
+                    else -> ignored
+                }
+            }
         }
     }
 
-    /** Use the primary final transcript and ask again if another transcript disagrees. */
-    fun parseAlternatives(options: List<String>, awake: Boolean): Command {
-        val primary = parse(options.firstOrNull().orEmpty(), awake)
-        if (primary == Command.NONE) return Command.NONE
-        return if (options.drop(1).any { parse(it, awake) != primary }) Command.UNCLEAR else primary
+    private fun removePrefix(text: String, prefixes: List<String>, separator: String): String? {
+        val prefix = prefixes.firstOrNull { text == it || text.startsWith(it + separator) } ?: return null
+        return text.removePrefix(prefix).removePrefix(separator)
     }
 }

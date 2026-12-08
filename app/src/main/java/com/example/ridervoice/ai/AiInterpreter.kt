@@ -1,21 +1,32 @@
 package com.example.ridervoice.ai
 
-import com.example.ridervoice.orders.Order
+import com.example.ridervoice.voice.RiderLanguage
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
 
-// JOB: understand full sentences and other languages using an AI model.
+/** Integration point for a provider that returns one of ACCEPT, REJECT, REPEAT, or UNCLEAR. */
+internal fun interface SentenceClassifier {
+    suspend fun classify(text: String, language: RiderLanguage): String?
+}
 
-object AiInterpreter {
-
-    /**
-     * Called when the rider clearly spoke to the app, but CommandParser couldn't work it out.
-     * Example: "Rider, hmm this one quite far leh, next one please"
-     *
-     * Call onResult exactly once, on the main thread, with ACCEPT, REJECT, REPEAT or UNCLEAR.
-     * If the AI fails, takes too long or isn't sure, return UNCLEAR so the app asks again.
-     * Never guess ACCEPT.
-     */
-    fun interpret(sentence: String, order: Order, onResult: (Command) -> Unit) {
-        // TODO: call the AI model here. For now the app simply asks the rider again.
-        onResult(Command.UNCLEAR)
+internal class AiInterpreter(
+    private val classifier: SentenceClassifier = SentenceClassifier { _, _ -> null },
+    private val timeoutMs: Long = 2_500L
+) {
+    suspend fun interpret(candidate: SentenceCandidate): Command {
+        val label = try {
+            withTimeoutOrNull(timeoutMs) { classifier.classify(candidate.text, candidate.language) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+        val command = when (label?.trim()) {
+            "ACCEPT" -> Command.ACCEPT
+            "REJECT" -> Command.REJECT
+            "REPEAT" -> Command.REPEAT
+            else -> Command.UNCLEAR
+        }
+        return if (command == candidate.intent) command else Command.UNCLEAR
     }
 }

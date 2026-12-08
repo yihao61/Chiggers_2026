@@ -8,8 +8,10 @@ The demo goal is a quick, dependable order decision. The rider can read price, r
 
 ## First task · Prevent false accepts
 
-- [ ] **Languages + Orders and testing:** Fix [CommandParser.kt](app/src/main/java/com/example/ridervoice/ai/CommandParser.kt) before expanding vocabulary or enabling Gemini. Match deliberate short commands and approved phrases. Check the whole utterance for context, negation, or conflicting intent before treating it as an accept.
-- [ ] Add regression tests for “Rider, take your time,” “we should take a break” inside the wake window, and a correction beyond the first four words, such as “Rider, I think I’ll accept. Actually, don’t accept.” Verify that ambiguous phrases leave the order pending, explicit commands and “Rider, except” still work, and “accept” outside the wake window stays ignored. Exercise conflicting recognition alternatives in the activity flow.
+Owner: Codex on `zl` (parser and activity-flow regression checks).
+
+- [x] **Languages + Orders and testing:** Fix [CommandParser.kt](app/src/main/java/com/example/ridervoice/ai/CommandParser.kt) before expanding vocabulary or enabling Gemini. Match deliberate short commands and approved phrases. Check the whole utterance for context, negation, or conflicting intent before treating it as an accept.
+- [x] Add regression tests for “Rider, take your time,” “we should take a break” inside the wake window, and a correction beyond the first four words, such as “Rider, I think I’ll accept. Actually, don’t accept.” Verify that ambiguous phrases leave the order pending, explicit commands and “Rider, except” still work, and “accept” outside the wake window stays ignored. Exercise conflicting recognition alternatives in the activity flow.
 
 ## Workstream ownership
 
@@ -17,40 +19,40 @@ Set the owner when a task is claimed. The file column lists each workstream's st
 
 | Workstream | Owner | Starting point |
 | --- | --- | --- |
-| UI | Unassigned | [`ui/RiderScreen.kt`](app/src/main/java/com/example/ridervoice/ui/RiderScreen.kt) |
-| AI sentences | Unassigned | [`ai/AiInterpreter.kt`](app/src/main/java/com/example/ridervoice/ai/AiInterpreter.kt) |
-| Languages | Unassigned. Pair with Mandarin and Malay speakers | [`ai/CommandParser.kt`](app/src/main/java/com/example/ridervoice/ai/CommandParser.kt) |
-| Voice | Unassigned | [`voice/Voice.kt`](app/src/main/java/com/example/ridervoice/voice/Voice.kt) |
-| Orders and testing | Unassigned. Good first task for a newer contributor | [`orders/Orders.kt`](app/src/main/java/com/example/ridervoice/orders/Orders.kt) and device testing |
+| UI | Codex on `zl` | [`ui/RiderScreen.kt`](app/src/main/java/com/example/ridervoice/ui/RiderScreen.kt) |
+| AI sentences | Codex on `zl` | [`ai/AiInterpreter.kt`](app/src/main/java/com/example/ridervoice/ai/AiInterpreter.kt) |
+| Languages | Codex on `zl` | [`voice/RiderLanguage.kt`](app/src/main/java/com/example/ridervoice/voice/RiderLanguage.kt) and [`ai/CommandParser.kt`](app/src/main/java/com/example/ridervoice/ai/CommandParser.kt) |
+| Voice | Codex on `zl` | [`voice/Voice.kt`](app/src/main/java/com/example/ridervoice/voice/Voice.kt) |
+| Orders and testing | Codex on `zl` | [`orders/Orders.kt`](app/src/main/java/com/example/ridervoice/orders/Orders.kt) and device testing |
 
 ### 1. UI
 
-- [ ] Make price, route, distance, countdown, and Accept/Reject easy to scan. Check the layout on a small phone and at larger system text sizes.
-- [ ] Add a language picker with a visible selected language. Use the shared language identifiers and display names from Languages. Route changes through `MainActivity` so Voice and Languages receive the same selection.
-- [ ] Cover waiting, announcing, listening, thinking, and decision states. Show the earnings total from Orders and testing and keep the tap controls reachable during an active order.
+- [x] Make price, route, distance, countdown, and Accept/Reject easy to scan. Check the layout on a small phone and at larger system text sizes.
+- [x] Add a language picker with a visible selected language. Use the shared language identifiers and display names from Languages. Route changes through `MainActivity` so Voice and Languages receive the same selection.
+- [x] Cover waiting, announcing, listening, thinking, and decision states. Show the earnings total from Orders and testing and keep the tap controls reachable during an active order.
 
 ### 2. AI sentences
 
 - [ ] Set up Firebase and connect Gemini in `AiInterpreter`. Build the prompt around rider intent and constrain the response to `ACCEPT`, `REJECT`, `REPEAT`, or `UNCLEAR`.
-- [ ] Send only eligible final transcripts after the wake gate and local rule check. Keep unrelated conversation, ambiguous accepts, and conflicting recognition alternatives from becoming decisions. Test filler words, indirect phrasing, negation, and mixed-language sentences.
-- [ ] Deliver the result exactly once on the main thread. Map timeouts, network or configuration failures, and malformed output to `UNCLEAR`. Verify with Voice and Orders and testing that a late reply cannot change an expired, answered, or replaced order.
+- [x] Send only eligible final transcripts after the wake gate and local rule check. Keep unrelated conversation, ambiguous accepts, and conflicting recognition alternatives from becoming decisions. Test filler words, indirect phrasing, negation, and mixed-language sentences.
+- [x] Deliver the result exactly once on the main thread. Map timeouts, network or configuration failures, and malformed output to `UNCLEAR`. Verify with Voice and Orders and testing that a late reply cannot change an expired, answered, or replaced order.
 
 ### 3. Languages
 
-- [ ] Agree on the supported language IDs, recognition and text-to-speech locales, picker labels, wake words, and command phrases with UI and Voice. Use the same language definitions across the three workstreams.
-- [ ] Baseline English with direct commands, the two-part wake flow, and confirmed mishearings such as “except” for “accept.” Keep aliases in deliberate command contexts.
+- [x] Agree on the supported language IDs, recognition and text-to-speech locales, picker labels, wake words, and command phrases with UI and Voice. Use the same language definitions across the three workstreams.
+- [x] Baseline English with direct commands, the two-part wake flow, and confirmed mishearings such as “except” for “accept.” Keep aliases in deliberate command contexts.
 - [ ] Add Mandarin, then Malay. Preserve Chinese characters during parsing. For each language, ask a fluent speaker to review trigger words, commands, common mishearings, negation, and everyday phrases that should leave an order pending.
 
 ### 4. Voice
 
 - [ ] Apply the selected language to the recognizer and spoken order prompts. When switching languages, restart listening cleanly and verify that callbacks from the previous session cannot affect the current order. Show which language is active if a speech service falls back.
 - [ ] Verify on a real Android phone with the built-in speaker/mic and a headset, in quiet and with background noise. Check beep-to-command timing, repeat playback, microphone recovery, and that the app's own speech leaves the order pending.
-- [ ] Exercise missing microphone permission, unavailable speech services, and network loss. Report how the screen and tap controls behave so the team can agree on any changes to button-only use.
+- [x] Exercise missing microphone permission, unavailable speech services, and network loss. Report how the screen and tap controls behave so the team can agree on any changes to button-only use.
 
 ### 5. Orders and testing
 
-- [ ] Add realistic Singapore demo orders with varied fees, routes, and distances.
-- [ ] Calculate demo earnings from accepted orders in SQLite using integer cents. Make the displayed total agree with the accepted count after a decision, an app restart, and a demo reset. Rejected or timed-out orders contribute zero.
+- [x] Add realistic Singapore demo orders with varied fees, routes, and distances.
+- [x] Calculate demo earnings from accepted orders in SQLite using integer cents. Make the displayed total agree with the accepted count after a decision, an app restart, and a demo reset. Rejected or timed-out orders contribute zero.
 - [ ] Run the [demo verification](#demo-verification) and file reproducible bugs. Start with the current demo and the English parser regression cases while the other workstreams are in progress.
 
 ## Integration order
@@ -70,3 +72,12 @@ Set the owner when a task is claimed. The file column lists each workstream's st
 | Tap a decision button while AI is pending, then test an AI response after timeout or shift end | A valid tap wins if the order is still active. Late responses leave the stored outcome and any subsequent order untouched. |
 | Change language, try the approved wake and command phrases, then repeat with a headset and background noise | The selected or fallback language is clear. The app uses the corresponding voice and parser settings, and uncertain speech leaves the decision with the rider. |
 | Accept two orders, reject one, time out on one, restart the app, then reset | Counts and accepted-only earnings survive restart. Reset restores the seed orders and zeroes the demo totals. |
+
+## Verification on `zl`
+
+- The debug build, 13 JVM tests, and six Android 17 (API 37) emulator tests passed. The activity tests cover conflicting final transcripts, repeat timing, a language change, a tap during classification, and replies after timeout or shift end. [Activity regression tests](app/src/androidTest/java/com/example/ridervoice/OrderFlowInstrumentedTest.kt)
+- The 320 dp emulator layout at 200% text size displayed the complete fee, distance, timer, pickup, drop-off, and both decision buttons. Denying microphone permission kept the buttons usable. The installed app showed $7.20 after accepting and relaunching, then reset to eight pending orders and $0.00. The SQLite test also verified two accepted orders, one rejected order, one timed-out order, and persistence across reopening the database. [SQLite regression test](app/src/androidTest/java/com/example/ridervoice/OrderDbInstrumentedTest.kt)
+- The emulator showed a network warning while offline, and Reject persisted. With both speech-service apps temporarily disabled, Accept persisted and earned $5.40. The emulator settings were restored.
+- The emulator used zh-CN and ms-MY playback voices. Its recognition service reported both languages unavailable, so spoken-command recognition for those languages remains part of the phone pass.
+- The sentence-classifier checks use the local placeholder and synthetic responses. Live Firebase and Gemini setup is deferred.
+- The physical-phone pass and fluent Mandarin and Malay review are deferred. Check the built-in mic and speaker, headset, quiet and noisy conditions, recognition during language changes, and whether playback leaves orders pending. [Demo verification](#demo-verification)
