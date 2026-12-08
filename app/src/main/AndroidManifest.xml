@@ -2,8 +2,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
-    <!-- Needed for the Gemini call that reads full sentences. -->
-    <uses-permission android:name="android.permission.INTERNET" />
 
     <!-- Lets the app find the phone's speech recognition and text-to-speech services -->
     <queries>
@@ -17,10 +15,10 @@
 
     <application
         android:allowBackup="false"
-        android:icon="@mipmap/ic_launcher"
-        android:label="Rider Voice"
+        android:icon="@drawable/rider_launcher"
+        android:label="@string/app_name"
         android:supportsRtl="true"
-        android:theme="@android:style/Theme.Material.NoActionBar">
+        android:theme="@style/Theme.RiderVoice">
         <activity
             android:name=".MainActivity"
             android:exported="true"

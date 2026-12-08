@@ -1,18 +1,6 @@
-import java.util.Properties
-
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
-}
-
-// Reads GEMINI_API_KEY from the project-root .env (kept out of version control).
-// Falls back to an empty string so the build still works without a key; the app
-// then just skips the AI step and asks the rider again.
-val geminiApiKey: String = run {
-    val envFile = rootProject.file(".env")
-    if (!envFile.exists()) return@run ""
-    val props = Properties().apply { envFile.inputStream().use { load(it) } }
-    props.getProperty("GEMINI_API_KEY", "").trim()
 }
 
 android {
@@ -31,9 +19,6 @@ android {
         versionName = "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-
-        // Makes the key available in code as BuildConfig.GEMINI_API_KEY.
-        buildConfigField("String", "GEMINI_API_KEY", "\"$geminiApiKey\"")
     }
 
     buildTypes {
@@ -49,7 +34,6 @@ android {
     }
     buildFeatures {
         compose = true
-        buildConfig = true
     }
 }
 

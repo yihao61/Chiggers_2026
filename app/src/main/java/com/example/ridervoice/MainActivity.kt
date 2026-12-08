@@ -1,275 +1,610 @@
 package com.example.ridervoice
 
 import android.Manifest
-import android.app.Activity
+import android.app.AlertDialog
+import android.content.Context
+import android.content.pm.ApplicationInfo
+import androidx.annotation.StringRes
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.lifecycleScope
 import com.example.ridervoice.ai.AiInterpreter
 import com.example.ridervoice.ai.Command
 import com.example.ridervoice.ai.CommandParser
-import com.example.ridervoice.ai.Language
-import com.example.ridervoice.ai.Languages
+import com.example.ridervoice.ai.SentenceCandidate
 import com.example.ridervoice.ai.Strictness
+import com.example.ridervoice.orders.Delivery
 import com.example.ridervoice.orders.DeliveryApp
+import com.example.ridervoice.orders.DeliveryStage
 import com.example.ridervoice.orders.Order
 import com.example.ridervoice.orders.OrderDb
+import com.example.ridervoice.orders.OrderStatus
+import com.example.ridervoice.orders.TravelMode
 import com.example.ridervoice.ui.RiderScreen
+import com.example.ridervoice.ui.RiderViewState
+import com.example.ridervoice.voice.RiderLanguage
 import com.example.ridervoice.voice.Voice
+import com.example.ridervoice.voice.VoiceStatus
+import com.example.ridervoice.voice.destinationSpeech
+import com.example.ridervoice.voice.deliverySummarySpeech
+import com.example.ridervoice.voice.shiftSpeech
+import com.example.ridervoice.voice.withRiderLanguage
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
-// JOB: connects everything. Order arrives -> read aloud -> listen -> accept or reject -> next order.
-
-/** How long the rider has to decide. 60_000 = 1 minute. */
 const val DECISION_MS = 60_000L
-
-/** After hearing "Rider" alone, how long we wait for the next word. */
 const val WAKE_MS = 8_000L
-
-/** Gap between one order finishing and the next one arriving. */
 const val NEXT_ORDER_MS = 4_000L
 
-class MainActivity : Activity() {
+class MainActivity : ComponentActivity() {
+    private class Offer(val order: Order, var deadline: Long? = null)
 
-    private lateinit var db: OrderDb
+    internal lateinit var db: OrderDb
+    internal var interpreter = AiInterpreter()
+    internal var elapsedRealtime: () -> Long = SystemClock::elapsedRealtime
+
     private lateinit var screen: RiderScreen
     private lateinit var voice: Voice
     private val handler = Handler(Looper.getMainLooper())
-
+    private var language = RiderLanguage.ENGLISH
+    private lateinit var localized: Context
+    private val debuggable get() = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+    private val preferences by lazy { getPreferences(MODE_PRIVATE) }
+    private var travelMode = TravelMode.BICYCLE
+    private var strictness = Strictness.NORMAL
+    private var deliveryApps = DeliveryApp.entries.toSet()
+    private var voiceStatus = VoiceStatus(null, null, null)
+    private var foreground = false
     private var onShift = false
-    private var current: Order? = null
-    private var deadline = 0L
+    private var offersPaused = false
+    private var requestingMicrophone = false
+    private var offer: Offer? = null
+    private var delivery: Delivery? = null
+    private var confirmationFor: Long? = null
     private var awakeUntil = 0L
+    private var classification: Job? = null
+    private var message: String? = null
+    private val speech get() = language.shiftSpeech
 
-    private var language: Language = Languages.default
-    private val parser = CommandParser(language)
-    /** The delivery apps the rider works for. Never empty. */
-    private var apps = DeliveryApp.entries.toSet()
-
-    /** Settings page choices, kept on this phone between launches. */
-    private val prefs by lazy { getPreferences(MODE_PRIVATE) }
-
-    /** Shorthand for the current language's spoken and on-screen phrasing. */
-    private val p get() = language.phrases
-
-    private val nextOrder = Runnable { showNextOrder() }
+    private val microphoneRequest = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        if (requestingMicrophone) {
+            requestingMicrophone = false
+            showVoiceStatus()
+            startShift()
+        }
+    }
+    private val nextOffer = Runnable { showNextOffer() }
     private val tick = object : Runnable {
         override fun run() {
-            val left = deadline - SystemClock.elapsedRealtime()
-            if (left <= 0) {
-                decide("EXPIRED", p.timedOut)
-                return
+            val deadline = offer?.deadline ?: return
+            if (!foreground) return
+            val left = deadline - elapsedRealtime()
+            if (left <= 0) decide(OrderStatus.EXPIRED)
+            else {
+                screen.showTimeLeft(left, DECISION_MS)
+                handler.postDelayed(this, minOf(left, 250L))
             }
-            val seconds = (left + 999) / 1000
-            screen.showTimeLeft(p.secondsToDecide(seconds), left, DECISION_MS)
-            handler.postDelayed(this, 250)
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val savedLanguage = preferences.getString("voice_language", null)
+        language = RiderLanguage.entries.firstOrNull { it.name == savedLanguage }
+            ?: when (preferences.getString("language", null)) {
+                "ZH" -> RiderLanguage.MANDARIN
+                "MS" -> RiderLanguage.MALAY
+                "TA" -> RiderLanguage.TAMIL
+                else -> RiderLanguage.ENGLISH
+            }
+        localized = withRiderLanguage(language)
+        val savedTravelMode = preferences.getString("travel_mode", null)
+        travelMode = TravelMode.entries.firstOrNull { it.name == savedTravelMode } ?: TravelMode.BICYCLE
+        val savedStrictness = preferences.getString("strictness", null)
+        strictness = Strictness.entries.firstOrNull { it.name == savedStrictness } ?: Strictness.NORMAL
+        val savedApps = preferences.getString("apps", null)?.split(',').orEmpty()
+        deliveryApps = DeliveryApp.entries.filter { it.name in savedApps }.toSet().ifEmpty { deliveryApps }
         db = OrderDb(this)
+        delivery = db.activeDelivery()
+        onShift = savedInstanceState?.getBoolean("shift") == true
+        offersPaused = savedInstanceState?.getBoolean("offers_paused") == true
+        requestingMicrophone = savedInstanceState?.getBoolean("requesting_microphone") == true
+        if (onShift && delivery == null) {
+            val id = savedInstanceState?.getLong("offer_id") ?: 0
+            val deadline = savedInstanceState?.getLong("offer_deadline")?.takeIf { it > 0 }
+            val platform = savedInstanceState?.getString("offer_platform")
+            offer = db.pendingOrder(id)?.let { Offer(it.copy(platform = platform ?: appFor(it).label), deadline) }
+        }
         screen = RiderScreen(
-            this,
-            onAccept = { accept() },
-            onReject = { reject() },
-            onShift = { toggleShift() },
-            onReset = {
-                db.reset()
-                stopShift(p.demoReset)
-            },
-            onLanguage = { applyLanguage(it); saveSettings() },
-            onApp = { toggleApp(it) },
-            onStrictness = { parser.strictness = it; showSettings(); saveSettings() }
+            activity = this,
+            onShift = ::toggleShift,
+            onPauseOffers = { setOfferPause(!offersPaused) },
+            onAccept = { decide(OrderStatus.ACCEPTED) },
+            onReject = { decide(OrderStatus.REJECTED) },
+            onDirections = ::directions,
+            onAdvance = ::advanceFromTap,
+            onConfirm = ::confirmDropoff,
+            onCancel = ::cancelDropoff,
+            onLanguage = ::selectLanguage,
+            onTravelMode = ::selectTravelMode,
+            onStrictness = ::selectStrictness,
+            onDeliveryApp = ::toggleDeliveryApp,
+            onRefill = ::refillQueue,
+            onResetSampleData = if (debuggable) ::confirmResetSampleData else null,
+            orders = { db.orderHistory() }
         )
-        voice = Voice(this, onHeard = { understand(it) }, onInfo = { screen.showHeard(it) })
-        apps = prefs.getString("apps", null)?.split(",")
-            ?.mapNotNull { name -> DeliveryApp.entries.firstOrNull { it.name == name } }
-            ?.toSet()?.ifEmpty { null } ?: apps
-        parser.strictness = Strictness.entries.firstOrNull { it.name == prefs.getString("strictness", null) }
-            ?: parser.strictness
-        applyLanguage(Languages.all.firstOrNull { it.code == prefs.getString("language", null) } ?: language)
-        clearOrder(p.tapStart)
+        voice = Voice(this, language, ::onRecognitionFinal) {
+            voiceStatus = it
+            showVoiceStatus()
+        }
+        render()
+        showVoiceStatus()
     }
 
-    // ── Shift ──
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean("shift", onShift)
+        outState.putBoolean("offers_paused", offersPaused)
+        outState.putBoolean("requesting_microphone", requestingMicrophone)
+        outState.putLong("offer_id", offer?.order?.id ?: 0)
+        outState.putString("offer_platform", offer?.order?.platform)
+        outState.putLong("offer_deadline", offer?.deadline ?: 0)
+    }
+
+    private fun render() {
+        screen.render(RiderViewState(
+            onShift, offersPaused, language, travelMode, db.summary(), offer?.order,
+            delivery, confirmationFor != null, message, strictness, deliveryApps
+        ))
+        if (offer?.deadline != null) {
+            screen.showTimeLeft((checkNotNull(offer?.deadline) - elapsedRealtime()).coerceAtLeast(0), DECISION_MS)
+        }
+    }
+
+    private fun showVoiceStatus() = screen.showVoice(voiceStatus, microphoneAllowed())
+
+    private fun microphoneAllowed(): Boolean =
+        checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
     private fun toggleShift() {
-        if (onShift) { stopShift(p.shiftEnded); return }
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
+        when {
+            onShift -> stopShift(string(R.string.shift_ended), speak = true)
+            requestingMicrophone -> return
+            microphoneAllowed() -> startShift()
+            else -> {
+                requestingMicrophone = true
+                microphoneRequest.launch(Manifest.permission.RECORD_AUDIO)
+            }
+        }
+    }
+
+    internal fun startShift() {
+        if (onShift) return
+        onShift = true
+        offersPaused = false
+        delivery = db.activeDelivery()
+        clearInteraction()
+        message = null
+        render()
+        if (foreground) {
+            keepScreenAwake()
+            say(delivery?.let(::spokenDestination) ?: speech.started) { readyForWork(500) }
+        }
+    }
+
+    internal fun stopShift(message: String) = stopShift(message, speak = false)
+
+    private fun stopShift(message: String, speak: Boolean) {
+        onShift = false
+        offersPaused = false
+        requestingMicrophone = false
+        offer = null
+        handler.removeCallbacksAndMessages(null)
+        clearInteraction()
+        voice.stopAll()
+        this.message = message
+        keepScreenAwake()
+        render()
+        if (speak && foreground) voice.say(speech.ended) {}
+    }
+
+    private fun clearInteraction() {
+        awakeUntil = 0
+        confirmationFor = null
+        cancelClassification()
+    }
+
+    private fun readyForWork(delay: Long = NEXT_ORDER_MS) {
+        if (!foreground || !onShift) return
+        listen()
+        if (offer == null && delivery == null && !offersPaused) {
+            handler.removeCallbacks(nextOffer)
+            handler.postDelayed(nextOffer, delay)
+        }
+    }
+
+    private fun showNextOffer() {
+        if (!foreground || !onShift || offer != null || delivery != null || offersPaused) return
+        val order = db.nextPending() ?: return
+        clearInteraction()
+        val current = Offer(order.copy(platform = appFor(order).label))
+        offer = current
+        announce(current)
+    }
+
+    private fun announce(current: Offer) {
+        if (!foreground || offer !== current) return
+        message = if (current.deadline == null) string(R.string.reading_offer) else string(R.string.repeating_offer)
+        render()
+        say(current.order.spoken(language)) {
+            if (offer === current) {
+                if (current.deadline == null) {
+                    current.deadline = elapsedRealtime() + DECISION_MS
+                    handler.removeCallbacks(tick)
+                    handler.post(tick)
+                }
+                message = null
+                render()
+                listen()
+            }
+        }
+    }
+
+    private fun decide(requested: OrderStatus) {
+        val current = offer ?: return
+        val expired = current.deadline?.let { elapsedRealtime() >= it } == true
+        val outcome = if (expired) OrderStatus.EXPIRED else requested
+        val decided = if (outcome == OrderStatus.ACCEPTED) {
+            db.acceptForDelivery(current.order.id, current.order.platform)
+        } else db.finish(current.order.id, outcome, current.order.platform)
+
+        offer = null
+        handler.removeCallbacks(tick)
+        clearInteraction()
+        delivery = db.activeDelivery()
+        if (!decided) {
+            message = string(R.string.order_unavailable)
+            render()
+            readyForWork()
             return
         }
-        startShift()
+        val prompt = when (outcome) {
+            OrderStatus.ACCEPTED -> {
+                message = string(R.string.order_accepted)
+                language.accepted + " " + checkNotNull(delivery).let(::spokenDestination)
+            }
+            OrderStatus.REJECTED -> {
+                message = string(R.string.order_rejected)
+                language.rejected
+            }
+            OrderStatus.EXPIRED -> {
+                message = string(R.string.offer_timed_out)
+                language.expired
+            }
+            OrderStatus.PENDING -> error("A decision must close the offer")
+        }
+        render()
+        say(prompt) { readyForWork() }
     }
 
-    override fun onRequestPermissionsResult(code: Int, permissions: Array<String>, results: IntArray) {
-        super.onRequestPermissionsResult(code, permissions, results)
-        if (results.firstOrNull() == PackageManager.PERMISSION_GRANTED) startShift()
-        else screen.showMessage(p.micNeeded)
+    private fun spokenDestination(current: Delivery): String =
+        language.destinationSpeech(current.stage == DeliveryStage.PICKUP, current.destination)
+
+    private fun advanceFromTap() {
+        val current = delivery ?: return
+        if (current.stage == DeliveryStage.PICKUP) pickUp()
+        else requestDropoffConfirmation()
     }
 
-    private fun startShift() {
-        onShift = true
-        screen.showShift(true)
-        clearOrder(p.waitingForOrders)
-        handler.postDelayed(nextOrder, 2_000)
+    private fun pickUp() {
+        val current = delivery
+        if (current?.stage != DeliveryStage.PICKUP) {
+            say(speech.unavailable)
+            return
+        }
+        updateDelivery(current, string(R.string.pickup_recorded), speech.pickedUp + " " + language.destinationSpeech(false, current.order.dropoff))
     }
 
-    private fun stopShift(message: String) {
-        onShift = false
-        handler.removeCallbacksAndMessages(null)
-        voice.stopAll()
-        screen.showShift(false)
-        clearOrder(message)
+    private fun updateDelivery(current: Delivery, written: String, spoken: String) {
+        val changed = db.advance(current)
+        delivery = db.activeDelivery()
+        clearInteraction()
+        message = if (changed) written else string(R.string.delivery_changed)
+        render()
+        say(if (changed) spoken else speech.unavailable) { readyForWork() }
     }
 
-    // ── Settings ──
-
-    private fun showSettings() = screen.showSettings(language, apps, parser.strictness)
-
-    /** Tapping an app turns it on or off, but the last one stays on so orders keep coming. */
-    private fun toggleApp(app: DeliveryApp) {
-        apps = if (app in apps && apps.size > 1) apps - app else apps + app
-        showSettings()
-        saveSettings()
-    }
-
-    /** Spreads the demo orders across the chosen apps, the same way every time. */
-    private fun appFor(order: Order): DeliveryApp {
-        val chosen = DeliveryApp.entries.filter { it in apps }
-        return chosen[(order.id % chosen.size).toInt()]
-    }
-
-    private fun appOf(order: Order) = DeliveryApp.entries.first { it.label == order.platform }
-
-    private fun saveSettings() {
-        prefs.edit()
-            .putString("language", language.code)
-            .putString("apps", apps.joinToString(",") { it.name })
-            .putString("strictness", parser.strictness.name)
-            .apply()
-    }
-
-    private fun applyLanguage(lang: Language) {
-        language = lang
-        parser.setLanguage(lang)
-        voice.setLanguage(lang)
-        showSettings()
-        // Redraw whatever is on screen so the subtitle switches language immediately.
-        showScoreboard()
-        current?.let { screen.showOrder(it.fee, it.details(language), appOf(it)) }
-    }
-
-    // ── Orders ──
-
-    private fun showNextOrder() {
-        if (!onShift) return
-        // The demo orders come from the delivery apps the rider picked.
-        val order = db.nextPending()?.let { it.copy(platform = appFor(it).label) }
-        if (order == null) { stopShift(p.noMoreOrders); return }
-        current = order
+    private fun requestDropoffConfirmation() {
+        val current = delivery
+        if (current?.stage != DeliveryStage.DROPOFF) {
+            say(speech.unavailable)
+            return
+        }
+        confirmationFor = current.order.id
         awakeUntil = 0
-        screen.showOrder(order.fee, order.details(language), appOf(order))
-        screen.showMessage(p.newOrder)
-        // The full minute starts only after the order has been read out.
-        voice.say(order.spoken(language)) {
-            deadline = SystemClock.elapsedRealtime() + DECISION_MS
-            handler.post(tick)
+        message = null
+        render()
+        say(speech.confirmDropoff) {
+            if (confirmationFor == current.order.id) awakeUntil = elapsedRealtime() + WAKE_MS
             listen()
         }
     }
 
-    private fun decide(newStatus: String, message: String) {
-        val order = current ?: return
-        handler.removeCallbacks(tick)
-        db.setStatus(order.id, newStatus)
-        clearOrder(message)
-        voice.say(message) { if (onShift) handler.postDelayed(nextOrder, NEXT_ORDER_MS) }
+    private fun confirmDropoff() {
+        val current = delivery
+        if (current == null || confirmationFor != current.order.id || current.stage != DeliveryStage.DROPOFF) {
+            say(speech.unavailable)
+            return
+        }
+        updateDelivery(current, string(R.string.delivery_completed), speech.delivered)
     }
 
-    private fun accept() = decide("ACCEPTED", p.accepted)
-    private fun reject() = decide("REJECTED", p.skipped)
-
-    private fun clearOrder(message: String) {
-        current = null
-        screen.clearOrder()
-        screen.showMessage(message)
-        showScoreboard()
+    private fun cancelDropoff() {
+        if (confirmationFor == null) {
+            listen()
+            return
+        }
+        confirmationFor = null
+        awakeUntil = 0
+        render()
+        say(speech.cancelled)
     }
 
-    private fun showScoreboard() {
-        screen.showScore(
-            p.scoreboard(
-                db.count("ACCEPTED"), db.count("REJECTED"), db.count("EXPIRED"), db.count("PENDING")
-            )
-        )
+    private fun directions() {
+        val current = delivery
+        if (current == null || confirmationFor != null) {
+            say(speech.unavailable)
+            return
+        }
+        say(spokenDestination(current)) {
+            if (delivery == current) {
+                val address = Uri.encode(current.destination + ", Singapore")
+                val route = Uri.parse("https://www.google.com/maps/dir/")
+                    .buildUpon()
+                    .appendQueryParameter("api", "1")
+                    .appendQueryParameter("destination", current.destination + ", Singapore")
+                    .appendQueryParameter("travelmode", travelMode.mapsValue)
+                    .appendQueryParameter("dir_action", "navigate")
+                    .build()
+                val maps = Intent(Intent.ACTION_VIEW, route).setPackage("com.google.android.apps.maps")
+                val otherMaps = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=$address"))
+                if (!openMap(maps) && !openMap(otherMaps)) {
+                    message = string(R.string.maps_not_found)
+                    render()
+                    say(speech.mapsUnavailable)
+                }
+            }
+        }
     }
 
-    // ── Understanding what was said ──
+    private fun openMap(intent: Intent): Boolean = try {
+        startActivity(intent)
+        true
+    } catch (_: ActivityNotFoundException) {
+        false
+    }
+
+    private fun selectTravelMode(selected: TravelMode) {
+        if (travelMode == selected) return
+        travelMode = selected
+        preferences.edit().putString("travel_mode", selected.name).apply()
+        render()
+    }
+
+    private fun selectStrictness(selected: Strictness) {
+        if (strictness == selected) return
+        strictness = selected
+        preferences.edit().putString("strictness", selected.name).apply()
+        awakeUntil = 0
+        if (classification != null) {
+            cancelClassification()
+            message = null
+        }
+        voice.stopListening()
+        render()
+        listen()
+    }
+
+    private fun toggleDeliveryApp(app: DeliveryApp) {
+        if (app in deliveryApps && deliveryApps.size == 1) return
+        deliveryApps = if (app in deliveryApps) deliveryApps - app else deliveryApps + app
+        preferences.edit().putString("apps", deliveryApps.joinToString(",") { it.name }).apply()
+        render()
+    }
+
+    private fun appFor(order: Order): DeliveryApp {
+        val selected = DeliveryApp.entries.filter { it in deliveryApps }
+        return selected[(order.id % selected.size).toInt()]
+    }
+
+    private fun setOfferPause(paused: Boolean) {
+        if (!onShift || offersPaused == paused) {
+            listen()
+            return
+        }
+        if (offer != null || confirmationFor != null) {
+            say(speech.decideFirst)
+            return
+        }
+        offersPaused = paused
+        if (paused) handler.removeCallbacks(nextOffer)
+        message = if (paused) string(R.string.new_offers_paused) else string(R.string.new_offers_resumed)
+        render()
+        say(if (paused) speech.paused else speech.resumed) { readyForWork(0) }
+    }
+
+    internal fun selectLanguage(selected: RiderLanguage) {
+        if (language == selected) return
+        language = selected
+        localized = withRiderLanguage(selected)
+        preferences.edit().putString("voice_language", selected.name).apply()
+        clearInteraction()
+        voice.selectLanguage(selected)
+        message = null
+        render()
+        if (offer?.deadline == null && offer != null) offer?.let(::announce)
+        else readyForWork()
+    }
+
+    private fun string(@StringRes id: Int): String = localized.getString(id)
+
+    private fun confirmResetSampleData() {
+        if (!debuggable || onShift) return
+        AlertDialog.Builder(this)
+            .setTitle(string(R.string.reset_sample_data))
+            .setMessage(string(R.string.reset_data_warning))
+            .setNegativeButton(string(R.string.cancel), null)
+            .setPositiveButton(string(R.string.reset)) { _, _ ->
+                if (!onShift) {
+                    db.reset()
+                    delivery = null
+                    stopShift(string(R.string.sample_data_reset), speak = false)
+                }
+            }
+            .show()
+    }
+
+    private fun refillQueue() {
+        message = if (db.refillQueue()) string(R.string.samples_loaded) else string(R.string.finish_queue_before_reloading)
+        render()
+        if (onShift && !offersPaused) readyForWork()
+    }
+
+    private fun say(text: String, finished: () -> Unit = ::listen) {
+        if (!foreground) return
+        voice.say(text) {
+            if (foreground && onShift) finished()
+        }
+    }
 
     private fun listen() {
-        screen.showMessage(p.sayCommand)
-        voice.listen()
+        if (foreground && onShift && microphoneAllowed() &&
+            (offer == null || offer?.deadline?.let { elapsedRealtime() < it } == true)
+        ) voice.listen()
     }
 
-    private fun understand(options: List<String>) {
-        val order = current ?: return
-        val awake = SystemClock.elapsedRealtime() < awakeUntil
-        val commands = options.map { parser.parse(it, awake) }
-        // Use the best guess. If it made no sense, see whether another guess did.
-        val command = commands.firstOrNull { it != Command.NONE && it != Command.UNCLEAR }
-            ?.takeUnless { Command.ACCEPT in commands && Command.REJECT in commands }
-            ?: if (commands.all { it == Command.NONE }) Command.NONE else Command.UNCLEAR
-
-        if (command != Command.UNCLEAR) { act(command); return }
-
-        // The quick rules couldn't work it out, so ask the AI.
-        voice.stopListening()
-        screen.showMessage(p.thinking)
-        AiInterpreter.interpret(options.first(), order, language) { answer ->
-            // Ignore the answer if the rider already decided or the time ran out.
-            if (current === order) act(answer)
+    internal fun onRecognitionFinal(options: List<String>) {
+        if (!foreground || !onShift || classification != null) return
+        val current = offer
+        val now = elapsedRealtime()
+        if (current != null) {
+            val deadline = current.deadline ?: return
+            if (now >= deadline) {
+                decide(OrderStatus.EXPIRED)
+                return
+            }
         }
+        val result = CommandParser.resolve(options, now < awakeUntil, language, strictness)
+        val candidate = result.sentence
+        if (current != null && candidate != null) classify(current, candidate) else act(result.command)
+    }
+
+    private fun classify(current: Offer, candidate: SentenceCandidate) {
+        voice.stopListening()
+        message = string(R.string.checking_command)
+        render()
+        val request = lifecycleScope.launch(start = CoroutineStart.LAZY) {
+            val answer = interpreter.interpret(candidate)
+            if (classification !== coroutineContext[Job]) return@launch
+            classification = null
+            if (foreground && offer === current && elapsedRealtime() < (current.deadline ?: 0)) {
+                message = null
+                act(answer)
+            }
+        }
+        classification = request
+        request.start()
+    }
+
+    private fun cancelClassification() {
+        val request = classification
+        classification = null
+        request?.cancel()
+    }
+
+    private fun help(): String = when {
+        confirmationFor != null -> speech.confirmDropoff
+        offer != null -> speech.offerHelp
+        delivery?.stage == DeliveryStage.PICKUP -> speech.pickupHelp
+        delivery?.stage == DeliveryStage.DROPOFF -> speech.dropoffHelp
+        else -> speech.waitingHelp
+    }
+
+    private fun reportStatus() {
+        val summary = language.deliverySummarySpeech(db.summary().deliveredToday)
+        say(delivery?.let { "${spokenDestination(it)} $summary" } ?: summary)
     }
 
     private fun act(command: Command) {
         when (command) {
-            Command.ACCEPT -> accept()
-            Command.REJECT -> reject()
-            Command.REPEAT -> current?.let { voice.say(it.spoken(language)) { listen() } }
+            Command.ACCEPT -> if (offer != null) decide(OrderStatus.ACCEPTED) else say(speech.unavailable)
+            Command.REJECT -> if (offer != null) decide(OrderStatus.REJECTED) else say(speech.unavailable)
+            Command.REPEAT -> offer?.let(::announce) ?: delivery?.let { say(spokenDestination(it)) } ?: reportStatus()
+            Command.STATUS -> reportStatus()
+            Command.HELP -> say(help())
+            Command.DIRECTIONS -> directions()
+            Command.PAUSE -> setOfferPause(true)
+            Command.RESUME -> setOfferPause(false)
+            Command.END_SHIFT -> if (offer != null) say(speech.decideFirst) else stopShift(string(R.string.shift_ended), speak = true)
+            Command.PICKED_UP -> pickUp()
+            Command.DELIVERED -> requestDropoffConfirmation()
+            Command.CONFIRM_DELIVERY -> confirmDropoff()
+            Command.CANCEL -> cancelDropoff()
             Command.WAKE_ONLY -> {
-                awakeUntil = SystemClock.elapsedRealtime() + WAKE_MS
+                awakeUntil = elapsedRealtime() + WAKE_MS
                 voice.beep()
-                screen.showMessage(p.yesWhich)
-                voice.listen()
-            }
-            Command.UNCLEAR -> voice.say(p.askAgain) {
-                awakeUntil = SystemClock.elapsedRealtime() + WAKE_MS
                 listen()
             }
-            Command.NONE -> voice.listen()
+            Command.UNCLEAR -> if (offer != null) say(language.clarification) else say(help())
+            Command.NONE -> listen()
         }
     }
 
-    // ── Leaving the app ──
-
-    // Android 12 and older. Newer versions close the settings page through RiderScreen.
-    @Deprecated("Replaced by OnBackInvokedCallback on Android 13+")
-    override fun onBackPressed() {
-        if (!screen.closeSettings()) super.onBackPressed()
+    private fun keepScreenAwake() {
+        if (foreground && onShift) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
-    override fun onStop() {
-        super.onStop()
-        if (onShift) stopShift(p.paused)
+    override fun onResume() {
+        super.onResume()
+        foreground = true
+        keepScreenAwake()
+        showVoiceStatus()
+        val current = offer
+        if (current == null) {
+            readyForWork(0)
+        } else if (current.deadline == null) {
+            announce(current)
+        } else {
+            handler.removeCallbacks(tick)
+            tick.run()
+            listen()
+        }
+    }
+
+    override fun onPause() {
+        foreground = false
+        clearInteraction()
+        handler.removeCallbacksAndMessages(null)
+        voice.stopAll()
+        keepScreenAwake()
+        render()
+        super.onPause()
     }
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
+        cancelClassification()
         voice.release()
         db.close()
         super.onDestroy()

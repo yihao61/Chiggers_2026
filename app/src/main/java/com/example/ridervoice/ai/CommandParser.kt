@@ -1,142 +1,212 @@
 package com.example.ridervoice.ai
 
+import com.example.ridervoice.voice.RiderLanguage
 import java.util.Locale
 
-// JOB: instant understanding of common phrases, with no internet needed.
-// Anything this can't work out is passed on to AiInterpreter.kt.
-//
-// The words it matches live in Language.kt, so switching language swaps the whole
-// vocabulary (trigger word, accept/reject/repeat, and the known mishearings).
+enum class Strictness { STRICT, NORMAL, RELAXED }
 
-enum class Command { ACCEPT, REJECT, REPEAT, WAKE_ONLY, UNCLEAR, NONE }
-
-/** How closely speech must match the word lists. Chosen on the settings page. */
-enum class Strictness(val windowWords: Int) {
-    /** Exact words only, within two words of the trigger. Ignores Language.misheard. */
-    STRICT(2),
-    /** Exact words and known mishearings, within four words of the trigger. */
-    NORMAL(4),
-    /** Also Latin words one letter off (5+ letters), within six words of the trigger. */
-    RELAXED(6)
+enum class Command {
+    ACCEPT, REJECT, REPEAT, STATUS, HELP, DIRECTIONS, PAUSE, RESUME, END_SHIFT,
+    PICKED_UP, DELIVERED, CONFIRM_DELIVERY, CANCEL, WAKE_ONLY, UNCLEAR, NONE
 }
 
-class CommandParser(private var language: Language = Languages.default) {
+data class SentenceCandidate(val text: String, val language: RiderLanguage, val intent: Command)
 
-    var strictness = Strictness.NORMAL
+data class SpeechDecision(val command: Command, val sentence: SentenceCandidate? = null)
 
-    fun setLanguage(language: Language) { this.language = language }
+object CommandParser {
+    private data class Phrases(
+        val wake: List<String>,
+        val introductions: List<String>,
+        val accept: Set<String>,
+        val reject: Set<String>,
+        val repeat: Set<String>,
+        val fillers: List<String>,
+        val indirect: Map<String, Command>
+    )
 
-    /**
-     * awake = true means the trigger word was heard a moment ago, so the command can come on its
-     * own. Only the few words right after the trigger count, so normal conversation is ignored.
-     *
-     * An entry in Language.kt matches when it is:
-     *  - a single Latin word appearing (whole-word) in the few words after the trigger, so
-     *    "accept" never matches inside "unacceptable"; or
-     *  - a multi-word Latin phrase such as "bu yao" appearing in the command region; or
-     *  - a native-script phrase (Chinese/Tamil, which recognisers return with no spaces)
-     *    appearing anywhere in the heard text.
-     */
-    fun parse(text: String, awake: Boolean): Command {
-        val lower = text.lowercase(Locale.ROOT).replace("'", "").replace("’", "")
+    private val vocabularies = mapOf(
+        RiderLanguage.ENGLISH to Phrases(
+            listOf("rider"), listOf("hey", "ok", "okay"),
+            setOf(
+                "accept", "accept it", "accept the order", "yes", "take it", "take the order",
+                "i'll accept", "i'll accept the order", "i will accept", "i will accept the order"
+            ),
+            setOf("reject", "reject it", "reject the order", "skip", "decline", "no", "don't accept", "dont accept"),
+            setOf("repeat", "repeat it", "repeat the order", "again", "say again"),
+            listOf("um", "uh", "well"),
+            mapOf(
+                "i'd like to accept this order" to Command.ACCEPT,
+                "i want to take this order" to Command.ACCEPT,
+                "could you accept this order for me" to Command.ACCEPT,
+                "this one quite far leh next one please" to Command.REJECT,
+                "i'd rather skip this order" to Command.REJECT,
+                "could you read the order again" to Command.REPEAT
+            )
+        ),
+        RiderLanguage.MANDARIN to Phrases(
+            listOf("小骑手", "小騎手", "骑手", "騎手", "司机", "司機", "rider"), listOf("嗨"),
+            setOf("接单", "接單", "接受订单", "接受訂單", "确认接单", "確認接單"),
+            setOf("拒单", "拒單", "拒绝", "拒絕", "跳过", "跳過", "不要", "不要接单", "不要接單"),
+            setOf("重复", "重複", "再说一遍", "再說一遍", "再念一遍"),
+            listOf("嗯", "呃"),
+            mapOf(
+                "我想接这个订单" to Command.ACCEPT,
+                "我想接這個訂單" to Command.ACCEPT,
+                "这单太远了换下一单吧" to Command.REJECT,
+                "這單太遠了換下一單吧" to Command.REJECT,
+                "可以再念一遍订单吗" to Command.REPEAT,
+                "可以再念一遍訂單嗎" to Command.REPEAT
+            )
+        ),
+        RiderLanguage.MALAY to Phrases(
+            listOf("rider", "penunggang", "pemandu"), listOf("hai", "hei"),
+            setOf("terima", "terima pesanan", "terima tempahan", "ambil pesanan ini"),
+            setOf("tolak", "tolak pesanan", "langkau", "jangan terima"),
+            setOf("ulang", "ulang pesanan", "baca semula"),
+            listOf("erm", "emm"),
+            mapOf(
+                "saya mahu menerima pesanan ini" to Command.ACCEPT,
+                "pesanan ini terlalu jauh pilih yang seterusnya" to Command.REJECT,
+                "boleh bacakan butiran pesanan sekali lagi" to Command.REPEAT
+            )
+        ),
+        RiderLanguage.TAMIL to Phrases(
+            listOf("ஓட்டுநர்", "டிரைவர்", "rider", "driver", "ottunar"), listOf("ஹே"),
+            setOf("ஏற்று", "ஆர்டரை ஏற்று", "எடு", "ஏத்துக்க", "etru", "sari", "edu"),
+            setOf("நிராகரி", "தவிர்", "வேண்டாம்", "வேணாம்", "vendam"),
+            setOf("மீண்டும்", "திரும்ப", "மீண்டும் சொல்", "meendum", "thirumba"),
+            listOf("ம்"),
+            mapOf(
+                "இந்த ஆர்டரை ஏற்க விரும்புகிறேன்" to Command.ACCEPT,
+                "இந்த ஆர்டரைத் தவிர்க்க விரும்புகிறேன்" to Command.REJECT,
+                "ஆர்டரை மீண்டும் சொல்ல முடியுமா" to Command.REPEAT
+            )
+        )
+    )
 
-        // Latin words, in order, for whole-word matching and for the "few words after trigger" rule.
-        val words = lower.split(Regex("[^\\p{L}]+")).filter { it.isNotEmpty() }
+    private val englishWakeAliases = listOf("ryder", "writer", "raider", "rhida", "rida")
+    private val operations = mapOf(
+        RiderLanguage.ENGLISH to mapOf(
+            "status" to Command.STATUS, "help" to Command.HELP,
+            "directions" to Command.DIRECTIONS, "open maps" to Command.DIRECTIONS,
+            "pause offers" to Command.PAUSE, "resume" to Command.RESUME, "resume offers" to Command.RESUME,
+            "end shift" to Command.END_SHIFT, "picked up" to Command.PICKED_UP,
+            "order picked up" to Command.PICKED_UP, "delivered" to Command.DELIVERED,
+            "confirm delivery" to Command.CONFIRM_DELIVERY, "cancel" to Command.CANCEL
+        ),
+        RiderLanguage.MANDARIN to mapOf(
+            "查看状态" to Command.STATUS, "查看狀態" to Command.STATUS, "帮助" to Command.HELP,
+            "幫助" to Command.HELP, "导航" to Command.DIRECTIONS, "導航" to Command.DIRECTIONS,
+            "暂停接单" to Command.PAUSE, "暫停接單" to Command.PAUSE,
+            "继续接单" to Command.RESUME, "繼續接單" to Command.RESUME,
+            "结束班次" to Command.END_SHIFT, "結束班次" to Command.END_SHIFT,
+            "已取餐" to Command.PICKED_UP, "已送达" to Command.DELIVERED, "已送達" to Command.DELIVERED,
+            "确认送达" to Command.CONFIRM_DELIVERY, "確認送達" to Command.CONFIRM_DELIVERY,
+            "取消" to Command.CANCEL
+        ),
+        RiderLanguage.MALAY to mapOf(
+            "status" to Command.STATUS, "bantuan" to Command.HELP,
+            "arah" to Command.DIRECTIONS, "buka peta" to Command.DIRECTIONS,
+            "jeda pesanan" to Command.PAUSE, "sambung" to Command.RESUME,
+            "tamat syif" to Command.END_SHIFT, "sudah ambil" to Command.PICKED_UP,
+            "sudah hantar" to Command.DELIVERED, "sahkan penghantaran" to Command.CONFIRM_DELIVERY,
+            "batal" to Command.CANCEL
+        ),
+        RiderLanguage.TAMIL to mapOf(
+            "நிலை" to Command.STATUS, "உதவி" to Command.HELP, "வழி" to Command.DIRECTIONS,
+            "ஆர்டர்களை நிறுத்து" to Command.PAUSE, "தொடரவும்" to Command.RESUME,
+            "ஷிப்டை முடி" to Command.END_SHIFT, "எடுத்துவிட்டேன்" to Command.PICKED_UP,
+            "கொடுத்துவிட்டேன்" to Command.DELIVERED, "விநியோகத்தை உறுதிசெய்" to Command.CONFIRM_DELIVERY,
+            "ரத்து செய்" to Command.CANCEL
+        )
+    )
 
-        // Where did the trigger word appear? Check Latin words and native-script substrings.
-        val wake = active(language.wake)
-        val wakeAtWord = words.indexOfLast { it in wake || nearMiss(wake, it) }
-        val heardWake = wakeAtWord != -1 || wake.matchesNative(lower)
-        if (!heardWake && !awake) return Command.NONE
+    private val words = Regex("[\\p{L}\\p{M}\\p{N}]+(?:'[\\p{L}\\p{M}\\p{N}]+)*")
+    private val ignored = SpeechDecision(Command.NONE)
+    private val unclear = SpeechDecision(Command.UNCLEAR)
 
-        // Command window: the few Latin words right after the trigger (or all of them when awake).
-        val n = strictness.windowWords
-        val window = if (wakeAtWord >= 0) words.drop(wakeAtWord + 1).take(n) else words.take(n)
-        // Region text for phrase/native matching: from the trigger word onward, else everything.
-        val region = regionAfterTrigger(lower, words, wakeAtWord)
+    fun parse(
+        text: String, awake: Boolean, language: RiderLanguage = RiderLanguage.ENGLISH,
+        strictness: Strictness = Strictness.NORMAL
+    ): Command = interpret(text, awake, language, strictness).command
 
-        // A Latin word/phrase matches as a plain yes/no. A native-script entry also carries its
-        // length, because native words overlap: the reject phrase 不要 ("don't want") contains
-        // the accept word 要 ("want"), so when both match the longer, more specific one must win.
-        fun latin(set: Set<String>) = set.any { entry ->
-            !entry.isNativeScript() &&
-                if (entry.contains(' ')) region.contains(entry) else entry in window
-        } || window.any { nearMiss(set, it) }
-        fun nativeLen(set: Set<String>) = set
-            .filter { it.isNativeScript() && lower.contains(it) }
-            .maxOfOrNull { it.length } ?: 0
+    fun parseAlternatives(options: List<String>, awake: Boolean, language: RiderLanguage = RiderLanguage.ENGLISH): Command =
+        resolve(options, awake, language).command
 
-        val accept = active(language.accept)
-        val reject = active(language.reject)
-        val yesNative = nativeLen(accept)
-        val noNative = nativeLen(reject)
-        val repNative = nativeLen(active(language.repeat))
-        val yes = latin(accept) || yesNative > 0
-        val no = latin(reject) || noNative > 0
-        val rep = latin(active(language.repeat)) || repNative > 0
-
-        if (window.isEmpty() && !yes && !no && !rep) {
-            return if (heardWake) Command.WAKE_ONLY else Command.NONE
+    fun resolve(
+        options: List<String>, awake: Boolean, language: RiderLanguage, strictness: Strictness = Strictness.NORMAL
+    ): SpeechDecision {
+        val primary = interpret(options.firstOrNull().orEmpty(), awake, language, strictness)
+        if (primary == ignored) return ignored
+        val disagree = options.drop(1).any {
+            val alternative = interpret(it, awake, language, strictness)
+            alternative.command != primary.command || alternative.sentence?.intent != primary.sentence?.intent
         }
+        return if (disagree) unclear else primary
+    }
 
-        // Negation is only applied to whole Latin words ("don't accept"). Native-script negative
-        // particles (for example 不) sit inside normal reject phrases like 不要, so matching them
-        // as substrings would wrongly flip a clear reject into "unclear".
-        val negated = window.any { it in language.negative }
+    private fun interpret(text: String, awake: Boolean, language: RiderLanguage, strictness: Strictness): SpeechDecision {
+        val phrases = vocabularies.getValue(language)
+        val separator = if (language == RiderLanguage.MANDARIN) "" else " "
+        val utterance = words.findAll(text.lowercase(Locale.ROOT).replace('’', '\''))
+            .joinToString(separator) { it.value }
+        if (utterance.isEmpty()) return ignored
 
-        return when {
-            // Native overlap: both matched only because the accept word sits inside the reject
-            // phrase (不要 contains 要). The longer phrase is the real intent.
-            yes && no && noNative > yesNative && !latin(accept) -> Command.REJECT
-            yes && no && yesNative > noNative && !latin(reject) -> Command.ACCEPT
-            yes && no -> Command.UNCLEAR          // "no, accept": a real mix, never guess
-            no && negated -> Command.UNCLEAR      // "don't reject"
-            yes && negated -> Command.REJECT      // "don't accept"
-            yes -> Command.ACCEPT
-            no -> Command.REJECT
-            rep -> Command.REPEAT
-            !heardWake -> Command.NONE            // background chatter after trigger: keep waiting
-            else -> Command.UNCLEAR
+        val addressed = removePrefix(utterance, phrases.introductions, separator) ?: utterance
+        val english = language == RiderLanguage.ENGLISH
+        val allowAliases = strictness != Strictness.STRICT
+        if (english && allowAliases && addressed == "write a set") return SpeechDecision(Command.ACCEPT)
+
+        val wake = if (english && allowAliases) phrases.wake + englishWakeAliases else phrases.wake
+        val afterWake = removePrefix(addressed, wake, separator)
+            ?: if (strictness == Strictness.RELAXED) removeApproximateWake(addressed, phrases.wake) else null
+        if (afterWake == null && !awake) return ignored
+        val body = afterWake ?: utterance
+        if (body.isEmpty()) return SpeechDecision(Command.WAKE_ONLY)
+
+        val command = when (language) {
+            RiderLanguage.ENGLISH -> body.removePrefix("please ").removeSuffix(" please")
+            RiderLanguage.MANDARIN -> body.removePrefix("请").removePrefix("請")
+            RiderLanguage.MALAY -> body.removePrefix("sila ").removePrefix("tolong ")
+            RiderLanguage.TAMIL -> body.removePrefix("தயவுசெய்து ")
+        }
+        operations.getValue(language)[command]?.let { return SpeechDecision(it) }
+        if (english && allowAliases && command == "except") return SpeechDecision(Command.ACCEPT)
+        return when (command) {
+            in phrases.accept -> SpeechDecision(Command.ACCEPT)
+            in phrases.reject -> SpeechDecision(Command.REJECT)
+            in phrases.repeat -> SpeechDecision(Command.REPEAT)
+            else -> {
+                val sentence = removePrefix(body, phrases.fillers, separator) ?: body
+                val intent = if (strictness == Strictness.STRICT) null else phrases.indirect[sentence]
+                when {
+                    intent != null -> SpeechDecision(Command.UNCLEAR, SentenceCandidate(body, language, intent))
+                    afterWake != null -> unclear
+                    else -> ignored
+                }
+            }
         }
     }
 
-    /** The text starting at the Latin trigger word, used for multi-word phrase matching. */
-    private fun regionAfterTrigger(lower: String, words: List<String>, wakeAtWord: Int): String {
-        if (wakeAtWord < 0) return lower
-        val triggerWord = words[wakeAtWord]
-        val at = lower.indexOf(triggerWord)
-        return if (at >= 0) lower.substring(at + triggerWord.length) else lower
+    // Relax only the wake word. Every decision still requires a full command match.
+    private fun removeApproximateWake(text: String, wake: List<String>): String? {
+        val first = text.substringBefore(' ')
+        if (first.length < 5 || first.any { it !in 'a'..'z' }) return null
+        return if (wake.any { it.length >= 5 && it.all { char -> char in 'a'..'z' } && oneEditApart(it, first) }) {
+            text.substringAfter(' ', "")
+        } else null
     }
 
-    /** The word list for the current strictness: Strict drops the known mishearings. */
-    private fun active(set: Set<String>) =
-        if (strictness == Strictness.STRICT) set - language.misheard else set
-
-    /** Relaxed only: a 5+ letter Latin word one letter away from a list word ("accent" for "accept"). */
-    private fun nearMiss(set: Set<String>, word: String) =
-        strictness == Strictness.RELAXED && word.length >= 5 && !word.isNativeScript() &&
-            set.any { it.length >= 5 && !it.contains(' ') && !it.isNativeScript() && oneEditApart(it, word) }
-
-    private fun String.isNativeScript() = any { it.code > 0x7F }
-
-    private fun Set<String>.matchesNative(text: String) =
-        any { it.isNativeScript() && text.contains(it) }
-}
-
-/** True when a and b differ by exactly one added, removed or changed letter. */
-internal fun oneEditApart(a: String, b: String): Boolean {
-    if (a == b || kotlin.math.abs(a.length - b.length) > 1) return false
-    var i = 0
-    var j = 0
-    var edits = 0
-    while (i < a.length && j < b.length) {
-        if (a[i] == b[j]) { i++; j++; continue }
-        if (++edits > 1) return false
-        when {
-            a.length > b.length -> i++
-            a.length < b.length -> j++
-            else -> { i++; j++ }
-        }
+    private fun oneEditApart(expected: String, heard: String): Boolean {
+        if (expected == heard || kotlin.math.abs(expected.length - heard.length) > 1) return false
+        val (shorter, longer) = if (expected.length <= heard.length) expected to heard else heard to expected
+        val difference = shorter.indices.firstOrNull { shorter[it] != longer[it] } ?: shorter.length
+        return shorter.drop(difference + if (shorter.length == longer.length) 1 else 0) == longer.drop(difference + 1)
     }
-    return edits + (a.length - i) + (b.length - j) == 1
+
+    private fun removePrefix(text: String, prefixes: List<String>, separator: String): String? {
+        val prefix = prefixes.firstOrNull { text == it || text.startsWith(it + separator) } ?: return null
+        return text.removePrefix(prefix).removePrefix(separator)
+    }
 }
