@@ -1,5 +1,6 @@
 package com.example.ridervoice.ai
 
+<<<<<<< HEAD
 import android.os.Handler
 import android.os.Looper
 import com.example.ridervoice.BuildConfig
@@ -30,10 +31,19 @@ object AiInterpreter {
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
 
+=======
+import com.example.ridervoice.orders.Order
+
+// JOB: understand full sentences and other languages using an AI model.
+
+object AiInterpreter {
+
+>>>>>>> e7a3cbb4ebcf987000f0988727f9ae1bf1149166
     /**
      * Called when the rider clearly spoke to the app, but CommandParser couldn't work it out.
      * Example: "Rider, hmm this one quite far leh, next one please"
      *
+<<<<<<< HEAD
      * Calls onResult exactly once, on the main thread, with ACCEPT, REJECT, REPEAT or UNCLEAR.
      * If the AI fails, takes too long or isn't sure, returns UNCLEAR so the app asks again.
      * Never guesses ACCEPT.
@@ -140,4 +150,14 @@ object AiInterpreter {
         The rider said: "$sentence"
         Your one-word answer:
         """.trimIndent()
+=======
+     * Call onResult exactly once, on the main thread, with ACCEPT, REJECT, REPEAT or UNCLEAR.
+     * If the AI fails, takes too long or isn't sure, return UNCLEAR so the app asks again.
+     * Never guess ACCEPT.
+     */
+    fun interpret(sentence: String, order: Order, onResult: (Command) -> Unit) {
+        // TODO: call the AI model here. For now the app simply asks the rider again.
+        onResult(Command.UNCLEAR)
+    }
+>>>>>>> e7a3cbb4ebcf987000f0988727f9ae1bf1149166
 }
