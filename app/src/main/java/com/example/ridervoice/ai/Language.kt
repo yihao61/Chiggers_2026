@@ -62,6 +62,7 @@ data class Phrases(
  * @param repeat       words asking to hear the order again.
  * @param negative     words that flip the meaning ("don't", "cannot"), used for "don't accept".
  * @param phrases      everything spoken or shown, in this language.
+ * @param misheard     entries of the lists above that are only mishearings; Strict mode ignores them.
  */
 data class Language(
     val code: String,
@@ -73,7 +74,8 @@ data class Language(
     val reject: Set<String>,
     val repeat: Set<String>,
     val negative: Set<String>,
-    val phrases: Phrases
+    val phrases: Phrases,
+    val misheard: Set<String> = emptySet()
 ) {
     val label: String get() = "$name ($code)"
 }
@@ -86,9 +88,13 @@ object Languages {
         speechLocale = "en-SG",
         ttsLocale = "en-GB",
         // "rider" is often heard as these.
-        wake = setOf("rider", "ryder", "writer", "raider", "rhida", "rida"),
+        // "rider, accept" is also heard as "write a set" and "rider asap".
+        wake = setOf("rider", "ryder", "writer", "raider", "rhida", "rida", "write"),
         // "accept" is often heard as "except" / "a set"; "take" and "ok" are natural too.
-        accept = setOf("accept", "except", "accepts", "excerpt", "yes", "yep", "yeah", "take", "ok", "okay", "confirm", "sure"),
+        accept = setOf(
+            "accept", "except", "accepts", "excerpt", "a set", "aset", "asset", "asap",
+            "yes", "yep", "yeah", "take", "ok", "okay", "confirm", "sure"
+        ),
         reject = setOf("reject", "rejects", "skip", "decline", "declined", "no", "nope", "pass", "cancel", "next"),
         repeat = setOf("repeat", "again", "pardon", "what", "say"),
         negative = setOf("dont", "not", "cannot", "cant", "never", "wont"),
@@ -115,6 +121,10 @@ object Languages {
             micNeeded = "Microphone permission is needed",
             secondsToDecide = { s -> "${s}s to decide" },
             scoreboard = { a, r, e, w -> "Accepted $a   Rejected $r   Timed out $e   Waiting $w" }
+        ),
+        misheard = setOf(
+            "ryder", "writer", "raider", "rhida", "rida", "write",
+            "except", "excerpt", "a set", "aset", "asset", "asap"
         )
     )
 

@@ -13,6 +13,8 @@ import com.example.ridervoice.ai.Command
 import com.example.ridervoice.ai.CommandParser
 import com.example.ridervoice.ai.Language
 import com.example.ridervoice.ai.Languages
+import com.example.ridervoice.ai.Strictness
+import com.example.ridervoice.orders.DeliveryApp
 import com.example.ridervoice.orders.Order
 import com.example.ridervoice.orders.OrderDb
 import com.example.ridervoice.ui.RiderScreen
@@ -43,6 +45,11 @@ class MainActivity : Activity() {
 
     private var language: Language = Languages.default
     private val parser = CommandParser(language)
+    /** The delivery apps the rider works for. Never empty. */
+    private var apps = DeliveryApp.entries.toSet()
+
+    /** Settings page choices, kept on this phone between launches. */
+    private val prefs by lazy { getPreferences(MODE_PRIVATE) }
 
     /** Shorthand for the current language's spoken and on-screen phrasing. */
     private val p get() = language.phrases
@@ -74,10 +81,17 @@ class MainActivity : Activity() {
                 db.reset()
                 stopShift(p.demoReset)
             },
-            onLanguage = { cycleLanguage() }
+            onLanguage = { applyLanguage(it); saveSettings() },
+            onApp = { toggleApp(it) },
+            onStrictness = { parser.strictness = it; showSettings(); saveSettings() }
         )
         voice = Voice(this, onHeard = { understand(it) }, onInfo = { screen.showHeard(it) })
-        applyLanguage(language)
+        apps = prefs.getString("apps", null)?.split(",")
+            ?.mapNotNull { name -> DeliveryApp.entries.firstOrNull { it.name == name } }
+            ?.toSet()?.ifEmpty { null } ?: apps
+        parser.strictness = Strictness.entries.firstOrNull { it.name == prefs.getString("strictness", null) }
+            ?: parser.strictness
+        applyLanguage(Languages.all.firstOrNull { it.code == prefs.getString("language", null) } ?: language)
         clearOrder(p.tapStart)
     }
 
@@ -113,29 +127,53 @@ class MainActivity : Activity() {
         clearOrder(message)
     }
 
-    // ── Language ──
+    // ── Settings ──
 
-    private fun cycleLanguage() = applyLanguage(Languages.next(language))
+    private fun showSettings() = screen.showSettings(language, apps, parser.strictness)
+
+    /** Tapping an app turns it on or off, but the last one stays on so orders keep coming. */
+    private fun toggleApp(app: DeliveryApp) {
+        apps = if (app in apps && apps.size > 1) apps - app else apps + app
+        showSettings()
+        saveSettings()
+    }
+
+    /** Spreads the demo orders across the chosen apps, the same way every time. */
+    private fun appFor(order: Order): DeliveryApp {
+        val chosen = DeliveryApp.entries.filter { it in apps }
+        return chosen[(order.id % chosen.size).toInt()]
+    }
+
+    private fun appOf(order: Order) = DeliveryApp.entries.first { it.label == order.platform }
+
+    private fun saveSettings() {
+        prefs.edit()
+            .putString("language", language.code)
+            .putString("apps", apps.joinToString(",") { it.name })
+            .putString("strictness", parser.strictness.name)
+            .apply()
+    }
 
     private fun applyLanguage(lang: Language) {
         language = lang
         parser.setLanguage(lang)
         voice.setLanguage(lang)
-        screen.showLanguage(lang.label)
+        showSettings()
         // Redraw whatever is on screen so the subtitle switches language immediately.
         showScoreboard()
-        current?.let { screen.showOrder(it.fee, it.details(language)) }
+        current?.let { screen.showOrder(it.fee, it.details(language), appOf(it)) }
     }
 
     // ── Orders ──
 
     private fun showNextOrder() {
         if (!onShift) return
-        val order = db.nextPending()
+        // The demo orders come from the delivery apps the rider picked.
+        val order = db.nextPending()?.let { it.copy(platform = appFor(it).label) }
         if (order == null) { stopShift(p.noMoreOrders); return }
         current = order
         awakeUntil = 0
-        screen.showOrder(order.fee, order.details(language))
+        screen.showOrder(order.fee, order.details(language), appOf(order))
         screen.showMessage(p.newOrder)
         // The full minute starts only after the order has been read out.
         voice.say(order.spoken(language)) {
@@ -218,6 +256,12 @@ class MainActivity : Activity() {
     }
 
     // ── Leaving the app ──
+
+    // Android 12 and older. Newer versions close the settings page through RiderScreen.
+    @Deprecated("Replaced by OnBackInvokedCallback on Android 13+")
+    override fun onBackPressed() {
+        if (!screen.closeSettings()) super.onBackPressed()
+    }
 
     override fun onStop() {
         super.onStop()
