@@ -1,6 +1,8 @@
 package com.example.ridervoice.ui
 
 import android.app.Activity
+import android.content.Context
+import android.content.res.Configuration
 import androidx.annotation.StringRes
 import android.content.res.ColorStateList
 import android.graphics.Canvas
@@ -73,16 +75,83 @@ internal class RiderScreen(
     private enum class Tab { RIDE, ORDERS, SETTINGS }
     private enum class Icon { WAVE, ROUTE, ORDERS, SETTINGS, PIN, CHECK }
 
-    private val baseColor = Color.rgb(10, 23, 22)
-    private val surface = Color.rgb(17, 35, 33)
-    private val raised = Color.rgb(23, 47, 42)
-    private val line = Color.rgb(44, 73, 65)
-    private val ink = Color.rgb(238, 250, 244)
-    private val muted = Color.rgb(164, 190, 181)
-    private val mint = Color.rgb(111, 241, 191)
-    private val amber = Color.rgb(255, 202, 130)
-    private val dark = Color.rgb(7, 43, 32)
-    private val danger = Color.rgb(255, 176, 164)
+    private enum class Appearance(val label: String) {
+        NORMAL("Normal"), LIGHT("Light"), DARK("Dark"), SYSTEM("Follow phone")
+    }
+
+    private enum class Palette(
+        val baseColor: Int,
+        val surface: Int,
+        val raised: Int,
+        val line: Int,
+        val ink: Int,
+        val muted: Int,
+        val accent: Int,
+        val warning: Int,
+        val onAccent: Int,
+        val danger: Int
+    ) {
+        NORMAL(
+            0xFF0A1716.toInt(), 0xFF112321.toInt(), 0xFF172F2A.toInt(), 0xFF2C4941.toInt(),
+            0xFFEEFAF4.toInt(), 0xFFA4BEB5.toInt(), 0xFF6FF1BF.toInt(), 0xFFFFCA82.toInt(),
+            0xFF072B20.toInt(), 0xFFFFB0A4.toInt()
+        ),
+        LIGHT(
+            0xFFF4EFE6.toInt(), 0xFFFFFBF3.toInt(), 0xFFEAE2D3.toInt(), 0xFF9C907E.toInt(),
+            0xFF202A36.toInt(), 0xFF4F555E.toInt(), 0xFF704B16.toInt(), 0xFF874410.toInt(),
+            0xFFFFFBF3.toInt(), 0xFF912F32.toInt()
+        ),
+        DARK(
+            0xFF141D2A.toInt(), 0xFF1C2838.toInt(), 0xFF263549.toInt(), 0xFF69798E.toInt(),
+            0xFFF5EFE5.toInt(), 0xFFCBD2DA.toInt(), 0xFFE6C589.toInt(), 0xFFFFBD82.toInt(),
+            0xFF201808.toInt(), 0xFFFFB6AB.toInt()
+        )
+    }
+
+    private val preferences = activity.getSharedPreferences("rider_appearance", Context.MODE_PRIVATE)
+    private var appearance = Appearance.entries.firstOrNull {
+        it.name == preferences.getString("appearance", null)
+    } ?: Appearance.NORMAL
+    private var palette = resolvePalette()
+
+    private val baseColor get() = palette.baseColor
+    private val surface get() = palette.surface
+    private val raised get() = palette.raised
+    private val line get() = palette.line
+    private val ink get() = palette.ink
+    private val muted get() = palette.muted
+    private val mint get() = palette.accent
+    private val amber get() = palette.warning
+    private val dark get() = palette.onAccent
+    private val danger get() = palette.danger
+
+    private fun resolvePalette(): Palette = when (appearance) {
+        Appearance.NORMAL -> Palette.NORMAL
+        Appearance.LIGHT -> Palette.LIGHT
+        Appearance.DARK -> Palette.DARK
+        Appearance.SYSTEM -> {
+            val nightMode = activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+            if (nightMode == Configuration.UI_MODE_NIGHT_YES) Palette.DARK else Palette.LIGHT
+        }
+    }
+
+    private fun selectAppearance(next: Appearance) {
+        if (next == appearance) return
+        appearance = next
+        preferences.edit().putString("appearance", next.name).apply()
+        val scrollPosition = scroll.scrollY
+        draw()
+        scroll.post { if (tab == Tab.SETTINGS) scroll.scrollTo(0, scrollPosition) }
+    }
+
+    private fun applyPalette() {
+        palette = resolvePalette()
+        root.setBackgroundColor(baseColor)
+        WindowCompat.getInsetsController(activity.window, activity.window.decorView).apply {
+            isAppearanceLightStatusBars = palette == Palette.LIGHT
+            isAppearanceLightNavigationBars = palette == Palette.LIGHT
+        }
+    }
 
     private var state: RiderViewState? = null
     private var localized = activity.withRiderLanguage(RiderLanguage.ENGLISH)
@@ -93,6 +162,7 @@ internal class RiderScreen(
     private var voiceDetail: TextView? = null
     private var timer: TimerDial? = null
     private var timeMs: Long? = null
+    private var totalTimeMs = 60_000L
 
     private val header = row()
     private val content = column()
@@ -103,18 +173,15 @@ internal class RiderScreen(
         addView(content, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
     }
 
+    private val root = column().apply {
+        addView(header, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+        addView(footer, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+    }
+
     init {
         WindowCompat.setDecorFitsSystemWindows(activity.window, false)
-        WindowCompat.getInsetsController(activity.window, activity.window.decorView).apply {
-            isAppearanceLightStatusBars = false
-            isAppearanceLightNavigationBars = false
-        }
-        val root = column().apply {
-            setBackgroundColor(baseColor)
-            addView(header, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-            addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-            addView(footer, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        }
+        applyPalette()
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
             val safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
@@ -145,11 +212,13 @@ internal class RiderScreen(
 
     fun showTimeLeft(leftMs: Long, totalMs: Long) {
         timeMs = leftMs
+        totalTimeMs = totalMs
         timer?.show(leftMs, totalMs)
     }
 
     private fun draw() {
         val screen = state ?: return
+        applyPalette()
         header.removeAllViews()
         content.removeAllViews()
         footer.removeAllViews()
@@ -241,8 +310,8 @@ internal class RiderScreen(
         addView(column().apply {
             setPadding(dp(20), dp(28), dp(60), dp(26))
             gravity = Gravity.CENTER_VERTICAL
-            add(text(title, 35, ink, true))
-            add(text(detail, 15, muted), 9)
+            add(text(title, 35, Palette.NORMAL.ink, true))
+            add(text(detail, 15, Palette.NORMAL.muted), 9)
         }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
     }
 
@@ -259,7 +328,7 @@ internal class RiderScreen(
                 val dial = TimerDial()
                 timer = dial
                 addView(dial, LinearLayout.LayoutParams(dp(72), dp(72)).apply { marginStart = dp(12) })
-                dial.show(timeMs, 60_000)
+                dial.show(timeMs, totalTimeMs)
             })
             add(divider(), 16)
             add(routeStop(string(R.string.pickup), order.pickup, order.restaurant, mint), 14)
@@ -324,9 +393,18 @@ internal class RiderScreen(
         }
     }
 
+    private fun platformColor(app: DeliveryApp): Int {
+        if (palette != Palette.LIGHT) return app.color
+        return when (app) {
+            DeliveryApp.GRAB -> 0xFF166344.toInt()
+            DeliveryApp.FOODPANDA -> 0xFF943354.toInt()
+            DeliveryApp.DELIVEROO -> 0xFF17636B.toInt()
+        }
+    }
+
     private fun platformLabel(order: Order): TextView {
-        val color = DeliveryApp.entries.firstOrNull { it.label == order.platform }?.color ?: muted
-        return text(order.platform, 14, color, true)
+        val app = DeliveryApp.entries.firstOrNull { it.label == order.platform }
+        return text(order.platform, 14, app?.let(::platformColor) ?: muted, true)
     }
 
     private fun settingOption(
@@ -346,6 +424,10 @@ internal class RiderScreen(
 
     private fun drawSettings(screen: RiderViewState) {
         content.add(text(string(R.string.settings), 28, ink, true))
+        content.add(text("Appearance", 18, ink, true), 17)
+        for (option in Appearance.entries) {
+            content.add(settingOption(option.label, option == appearance) { selectAppearance(option) }, 7)
+        }
         content.add(text(string(R.string.language), 18, ink, true), 17)
         content.add(text(string(R.string.language_detail), 14, muted), 4)
         for (language in RiderLanguage.entries) {
@@ -376,7 +458,7 @@ internal class RiderScreen(
         for (app in DeliveryApp.entries) {
             val selected = app in screen.deliveryApps
             val canToggle = !selected || screen.deliveryApps.size > 1
-            content.add(settingOption(app.label, selected, app.color, canToggle) { onDeliveryApp(app) }, 7)
+            content.add(settingOption(app.label, selected, platformColor(app), canToggle) { onDeliveryApp(app) }, 7)
         }
         content.add(card().apply {
             add(text(string(R.string.order_source), 18, ink, true))
@@ -564,7 +646,11 @@ internal class RiderScreen(
     }
 
     private fun touchBackground(color: Int, radius: Int) =
-        RippleDrawable(ColorStateList.valueOf(Color.argb(35, 255, 255, 255)), rounded(color, radius), null)
+        RippleDrawable(
+            ColorStateList.valueOf(if (palette == Palette.LIGHT) 0x23202A36 else 0x23FFFFFF),
+            rounded(color, radius),
+            null
+        )
 
     private fun row() = LinearLayout(activity).apply {
         orientation = LinearLayout.HORIZONTAL
