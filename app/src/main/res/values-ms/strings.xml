@@ -125,4 +125,9 @@
     <string name="month_summary">%1$d pesanan · %2$s</string>
     <string name="delivering_for">Menghantar selama</string>
     <string name="waiting_for_wake">Sebut “Rider” untuk bercakap</string>
+    <string name="smart_routing">Penghalaan Pintar</string>
+    <string name="smart_routing_demo">Anggaran masa perjalanan simulasi</string>
+    <string name="smart_routing_unknown">Tarikh akhir penghantaran tidak tersedia. Anggaran masa ini sementara.</string>
+    <string name="smart_routing_risk">Penghantaran berisiko lewat: %1$s</string>
+    <string name="smart_routing_keep">Cadangan: teruskan pelan penghantaran semasa.</string>
 </resources>

@@ -125,4 +125,9 @@
     <string name="month_summary">%1$d ஆர்டர்கள் · %2$s</string>
     <string name="delivering_for">விநியோகம் நடக்கிறது</string>
     <string name="waiting_for_wake">பேச “ஓட்டுநர்” என்று சொல்லுங்கள்</string>
+    <string name="smart_routing">ஸ்மார்ட் வழித்திட்டம்</string>
+    <string name="smart_routing_demo">உருவகப்படுத்தப்பட்ட பயண நேரங்கள்</string>
+    <string name="smart_routing_unknown">டெலிவரிக்கான காலக்கெடு கிடைக்கவில்லை. நேர மதிப்பீடு தற்காலிகமானது.</string>
+    <string name="smart_routing_risk">காலக்கெடுவுக்குள் டெலிவரி முடியாமல் போகலாம்: %1$s</string>
+    <string name="smart_routing_keep">பரிந்துரை: தற்போதைய டெலிவரி திட்டத்தைத் தொடரவும்.</string>
 </resources>

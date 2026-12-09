@@ -125,4 +125,9 @@
     <string name="month_summary">%1$d 单 · %2$s</string>
     <string name="delivering_for">已配送</string>
     <string name="waiting_for_wake">说“骑手”来唤醒我</string>
+    <string name="smart_routing">智能路线规划</string>
+    <string name="smart_routing_demo">模拟行程时间</string>
+    <string name="smart_routing_unknown">暂无送达时限，时间估算仅供参考。</string>
+    <string name="smart_routing_risk">可能无法准时送达：%1$s</string>
+    <string name="smart_routing_keep">建议继续按当前计划配送。</string>
 </resources>

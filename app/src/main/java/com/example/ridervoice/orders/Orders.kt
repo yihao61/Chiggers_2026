@@ -124,8 +124,14 @@ class OrderDb(context: Context, databaseName: String = "orders.db") :
             version = 4
         }
         if (version == 4) {
-            db.execSQL("ALTER TABLE orders ADD COLUMN deliver_by INTEGER")
-            db.execSQL("ALTER TABLE orders ADD COLUMN ready_at INTEGER")
+            // Earlier branches used version 4 for different columns.
+            val columns = db.rawQuery("PRAGMA table_info(orders)", null).use { cursor ->
+                val name = cursor.getColumnIndexOrThrow("name")
+                buildSet { while (cursor.moveToNext()) add(cursor.getString(name)) }
+            }
+            for (column in listOf("picked_up_at", "deliver_by", "ready_at")) {
+                if (column !in columns) db.execSQL("ALTER TABLE orders ADD COLUMN $column INTEGER")
+            }
             version = 5
         }
         if (version != newVersion) error("Missing orders migration from $oldVersion to $newVersion")
