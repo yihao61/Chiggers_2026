@@ -94,3 +94,5 @@ parser and activity-flow regression checks.
 - The physical-phone pass and fluent Mandarin, Malay, and Tamil review are deferred. Check the built-in mic and speaker, headset, quiet and noisy conditions, recognition during language changes, and whether playback leaves orders pending. [Demo verification](#demo-verification)
 
 - [x] Codex: add Statistics, update the README, and verify the kiro voice parser with JVM tests.
+
+- [x] Codex: audit and refresh the kiro feature documentation against the implementation.
