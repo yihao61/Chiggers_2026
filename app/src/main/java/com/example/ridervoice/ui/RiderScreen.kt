@@ -262,12 +262,9 @@ internal class RiderScreen(
 
     private fun drawHome(screen: RiderViewState) {
         if (!screen.shiftOn) {
-            val resume = screen.deliveries.isNotEmpty()
-            content.add(hero(
-                if (resume) string(R.string.resume_delivery) else string(R.string.ready_to_ride),
-                if (resume) string(R.string.progress_saved) else string(R.string.shift_intro)
-            ))
-            content.add(button(if (resume) string(R.string.resume_shift) else string(R.string.start_shift), primary = true, action = onShift), 12)
+            // An ended or paused shift cancels any active delivery, so there is never one to resume.
+            content.add(hero(string(R.string.ready_to_ride), string(R.string.shift_intro)))
+            content.add(button(string(R.string.start_shift), primary = true, action = onShift), 12)
         } else {
             val (title, details) = when {
                 screen.paused -> string(R.string.offers_paused) to string(R.string.paused_hint)

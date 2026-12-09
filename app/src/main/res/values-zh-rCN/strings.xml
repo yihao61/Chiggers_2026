@@ -5,11 +5,8 @@
     <string name="on_shift">正在接单</string>
     <string name="offers_paused">已暂停接单</string>
     <string name="ready_to_ride">准备\n出发？</string>
-    <string name="resume_delivery">继续\n配送</string>
-    <string name="progress_saved">配送进度已保存。</string>
     <string name="shift_intro">语音播报订单，开口即可处理。</string>
     <string name="start_shift">开始接单</string>
-    <string name="resume_shift">继续班次</string>
     <string name="paused_hint">准备好后继续接单。</string>
     <string name="waiting_orders">等待订单</string>
     <string name="waiting_hint">新订单到达时会语音播报。</string>

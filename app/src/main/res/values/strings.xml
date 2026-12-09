@@ -5,11 +5,8 @@
     <string name="on_shift">On shift</string>
     <string name="offers_paused">Offers paused</string>
     <string name="ready_to_ride">Ready to\nride?</string>
-    <string name="resume_delivery">Resume your\ndelivery</string>
-    <string name="progress_saved">Your progress is saved.</string>
     <string name="shift_intro">Orders read aloud. Decisions by voice.</string>
     <string name="start_shift">Start shift</string>
-    <string name="resume_shift">Resume shift</string>
     <string name="paused_hint">Resume when ready for more offers.</string>
     <string name="waiting_orders">Waiting for orders</string>
     <string name="waiting_hint">The next offer will be read aloud.</string>

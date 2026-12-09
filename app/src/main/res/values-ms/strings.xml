@@ -5,11 +5,8 @@
     <string name="on_shift">Dalam syif</string>
     <string name="offers_paused">Tawaran dijeda</string>
     <string name="ready_to_ride">Bersedia untuk\nmenunggang?</string>
-    <string name="resume_delivery">Sambung\npenghantaran</string>
-    <string name="progress_saved">Kemajuan anda disimpan.</string>
     <string name="shift_intro">Pesanan dibacakan. Buat keputusan dengan suara.</string>
     <string name="start_shift">Mula syif</string>
-    <string name="resume_shift">Sambung syif</string>
     <string name="paused_hint">Sambung apabila sedia menerima tawaran.</string>
     <string name="waiting_orders">Menunggu pesanan</string>
     <string name="waiting_hint">Tawaran seterusnya akan dibacakan.</string>
