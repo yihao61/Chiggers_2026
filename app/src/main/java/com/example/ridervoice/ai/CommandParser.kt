@@ -237,7 +237,7 @@ object CommandParser {
 
         val wake = if (english && allowAliases) phrases.wake + englishWakeAliases else phrases.wake
         val afterWake = removePrefix(addressed, wake, separator)
-            ?: if (strictness == Strictness.RELAXED) removeApproximateWake(addressed, phrases.wake) else null
+            ?: if (strictness == Strictness.RELAXED) removeApproximateWake(addressed, wake, separator) else null
         if (afterWake == null && !awake) return ignored
         val body = afterWake ?: utterance
         if (body.isEmpty()) return SpeechDecision(Command.WAKE_ONLY)
@@ -318,13 +318,34 @@ object CommandParser {
         else -> null
     }
 
-    // Relax only the wake word. Every decision still requires a full command match.
-    private fun removeApproximateWake(text: String, wake: List<String>): String? {
-        val first = text.substringBefore(' ')
+    // Relax only the wake word, in any language. Every decision still requires a full command
+    // match, so a near-miss trigger never becomes a decision on its own.
+    private fun removeApproximateWake(text: String, wake: List<String>, separator: String): String? {
+        latinApproximateWake(text, wake, separator)?.let { return it }
+        if (separator.isEmpty()) nativeApproximateWake(text, wake)?.let { return it }
+        return null
+    }
+
+    // Space-separated scripts (English, Malay, romanised Tamil): fuzzy-match the first word
+    // against Latin wake words of length >= 5, then return the rest of the sentence.
+    private fun latinApproximateWake(text: String, wake: List<String>, separator: String): String? {
+        if (separator.isEmpty()) return null
+        val first = text.substringBefore(separator)
         if (first.length < 5 || first.any { it !in 'a'..'z' }) return null
-        return if (wake.any { it.length >= 5 && it.all { char -> char in 'a'..'z' } && oneEditApart(it, first) }) {
-            text.substringAfter(' ', "")
-        } else null
+        val latinWake = wake.filter { it.length >= 5 && it.all { char -> char in 'a'..'z' } }
+        return if (latinWake.any { oneEditApart(it, first) }) text.substringAfter(separator, "") else null
+    }
+
+    // No-separator scripts (Mandarin): the wake word sits at the very start with nothing between
+    // it and the command. Tolerate a single changed character in the native wake word, then take
+    // the remainder as the command body. Restricted to wake words of length >= 2 to stay safe.
+    private fun nativeApproximateWake(text: String, wake: List<String>): String? {
+        for (word in wake.filter { it.length >= 2 && it.none { char -> char in 'a'..'z' } }) {
+            if (text.length < word.length) continue
+            val head = text.substring(0, word.length)
+            if (head != word && oneEditApart(word, head)) return text.substring(word.length)
+        }
+        return null
     }
 
     private fun oneEditApart(expected: String, heard: String): Boolean {
