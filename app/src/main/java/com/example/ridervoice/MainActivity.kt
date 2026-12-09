@@ -217,15 +217,14 @@ class MainActivity : ComponentActivity() {
         if (onShift) return
         onShift = true
         offersPaused = false
-        deliveries = db.activeDeliveries()
+        // A shift ends by cancelling any active delivery, so there is never one to resume.
+        deliveries = emptyList()
         clearInteraction()
         message = null
         render()
         if (foreground) {
             keepScreenAwake()
-            // Resume announces a single saved delivery; with several, just start the shift.
-            val resume = deliveries.singleOrNull()?.let(::spokenDestination)
-            say(resume ?: speech.started) { readyForWork(500) }
+            say(speech.started) { readyForWork(500) }
         }
     }
 
@@ -239,10 +238,16 @@ class MainActivity : ComponentActivity() {
         handler.removeCallbacksAndMessages(null)
         clearInteraction()
         voice.stopAll()
+        // Ending a shift cancels any in-progress delivery instead of saving it for later.
+        val cancelled = db.cancelActiveDeliveries() > 0
+        deliveries = emptyList()
         this.message = message
         keepScreenAwake()
         render()
-        if (speak && foreground) voice.say(speech.ended) {}
+        if (speak && foreground) {
+            // If a delivery was dropped, say so; otherwise the normal shift-ended line.
+            voice.say(if (cancelled) speech.deliveryCancelled else speech.ended) {}
+        }
     }
 
     private fun clearInteraction() {
@@ -270,10 +275,20 @@ class MainActivity : ComponentActivity() {
     private fun showNextOffer() {
         if (!foreground || !onShift || offer != null || confirmationFor != null || offersPaused) return
         val busy = deliveries.map { it.order.platform }.toSet()
-        // Pull a few random pending orders and pick the first whose assigned platform is free,
-        // so a platform already on a delivery is skipped until that delivery is completed.
-        val order = db.somePending(DeliveryApp.entries.size + 4)
-            .firstOrNull { appFor(it).label !in busy } ?: return
+        // Scan the whole pending queue (randomised) for the first order whose assigned platform is
+        // free. Searching all of it, not a small sample, means an eligible order is never missed
+        // just because the sample happened to map only to busy platforms.
+        val pending = db.somePending(Int.MAX_VALUE)
+        val order = pending.firstOrNull { appFor(it).label !in busy }
+        if (order == null) {
+            // No pending order maps to a free platform right now (every free platform's orders are
+            // used up, or the queue is empty). Try again shortly so the loop never stalls for good.
+            if (pending.isNotEmpty() && hasFreePlatform()) {
+                handler.removeCallbacks(nextOffer)
+                handler.postDelayed(nextOffer, NEXT_ORDER_MS)
+            }
+            return
+        }
         clearInteraction()
         val current = Offer(order.copy(platform = appFor(order).label))
         offer = current
@@ -500,10 +515,21 @@ class MainActivity : ComponentActivity() {
             return
         }
         offersPaused = paused
-        if (paused) handler.removeCallbacks(nextOffer)
+        // Pausing means the rider is stepping away, so any in-progress delivery is cancelled and
+        // freed for another rider rather than held. Resuming just lets new offers come again.
+        val cancelled = paused && db.cancelActiveDeliveries() > 0
+        if (paused) {
+            handler.removeCallbacks(nextOffer)
+            deliveries = db.activeDeliveries()
+        }
         message = if (paused) string(R.string.new_offers_paused) else string(R.string.new_offers_resumed)
         render()
-        say(if (paused) speech.paused else speech.resumed) { readyForWork(0) }
+        val spoken = when {
+            paused && cancelled -> speech.deliveryCancelled
+            paused -> speech.paused
+            else -> speech.resumed
+        }
+        say(spoken) { readyForWork(0) }
     }
 
     internal fun selectLanguage(selected: RiderLanguage) {

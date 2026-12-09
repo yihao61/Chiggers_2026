@@ -243,6 +243,20 @@ class OrderDb(context: Context, databaseName: String = "orders.db") :
                 "WHERE status = 'ACCEPTED' AND delivery_stage IN ('PICKUP', 'DROPOFF')", null
         ).use { c -> buildSet { while (c.moveToNext()) add(c.getString(0)) } }
 
+    /**
+     * Cancels every in-progress delivery (PICKUP or DROPOFF) by marking it skipped and clearing its
+     * delivery stage, which frees the platform. Used when a shift ends so nothing is resumed later.
+     * Returns how many deliveries were cancelled.
+     */
+    fun cancelActiveDeliveries(): Int =
+        writableDatabase.update(
+            "orders", ContentValues().apply {
+                put("status", OrderStatus.EXPIRED.name)
+                putNull("delivery_stage")
+            },
+            "status = 'ACCEPTED' AND delivery_stage IN ('PICKUP', 'DROPOFF')", null
+        )
+
     fun finish(id: Long, status: OrderStatus, platform: String? = null): Boolean {
         require(status != OrderStatus.PENDING)
         return writableDatabase.update(

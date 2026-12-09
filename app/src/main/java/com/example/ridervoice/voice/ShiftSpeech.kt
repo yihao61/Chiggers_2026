@@ -23,7 +23,9 @@ internal data class ShiftSpeech(
     /** Asks the rider which platform a delivery command is about, when several are active. */
     val whichPlatform: String,
     /** Says that the named platform has no active delivery right now. */
-    val noPlatformDelivery: String
+    val noPlatformDelivery: String,
+    /** Says that an in-progress delivery was cancelled because the shift ended. */
+    val deliveryCancelled: String
 )
 
 internal val RiderLanguage.shiftSpeech: ShiftSpeech
@@ -49,7 +51,8 @@ internal val RiderLanguage.shiftSpeech: ShiftSpeech
             statusExample = "Rider, status",
             directionsExample = "Rider, directions",
             whichPlatform = "You have more than one delivery. Say which platform, for example Rider, Grab delivered.",
-            noPlatformDelivery = "You have no active delivery on that platform."
+            noPlatformDelivery = "You have no active delivery on that platform.",
+            deliveryCancelled = "Your active delivery has been cancelled and freed for another rider."
         )
         RiderLanguage.MANDARIN -> ShiftSpeech(
             started = "已开始接单。有新订单时我会读出来。",
@@ -72,7 +75,8 @@ internal val RiderLanguage.shiftSpeech: ShiftSpeech
             statusExample = "骑手，查看状态",
             directionsExample = "骑手，导航",
             whichPlatform = "你有不止一个配送。请说明是哪个平台，例如骑手，Grab 已送达。",
-            noPlatformDelivery = "该平台目前没有进行中的配送。"
+            noPlatformDelivery = "该平台目前没有进行中的配送。",
+            deliveryCancelled = "进行中的配送已取消，并已释放给其他骑手。"
         )
         RiderLanguage.MALAY -> ShiftSpeech(
             started = "Syif bermula. Saya akan bacakan pesanan baharu.",
@@ -95,7 +99,8 @@ internal val RiderLanguage.shiftSpeech: ShiftSpeech
             statusExample = "Rider, status",
             directionsExample = "Rider, arah",
             whichPlatform = "Anda ada lebih daripada satu penghantaran. Sebut platform yang mana, contohnya Rider, Grab sudah hantar.",
-            noPlatformDelivery = "Tiada penghantaran aktif pada platform itu."
+            noPlatformDelivery = "Tiada penghantaran aktif pada platform itu.",
+            deliveryCancelled = "Penghantaran aktif anda telah dibatalkan dan dibebaskan untuk penunggang lain."
         )
         RiderLanguage.TAMIL -> ShiftSpeech(
             started = "ஷிப்ட் தொடங்கியது. புதிய ஆர்டர்கள் வந்ததும் வாசிப்பேன்.",
@@ -118,7 +123,8 @@ internal val RiderLanguage.shiftSpeech: ShiftSpeech
             statusExample = "ஓட்டுநர், நிலை",
             directionsExample = "ஓட்டுநர், வழி",
             whichPlatform = "உங்களிடம் ஒன்றுக்கு மேற்பட்ட விநியோகங்கள் உள்ளன. எந்த தளம் எனச் சொல்லுங்கள், எடுத்துக்காட்டாக ஓட்டுநர், Grab கொடுத்துவிட்டேன்.",
-            noPlatformDelivery = "அந்தத் தளத்தில் தற்போது விநியோகம் எதுவும் இல்லை."
+            noPlatformDelivery = "அந்தத் தளத்தில் தற்போது விநியோகம் எதுவும் இல்லை.",
+            deliveryCancelled = "உங்கள் நடப்பு விநியோகம் ரத்து செய்யப்பட்டு மற்றொரு ஓட்டுநருக்கு விடுவிக்கப்பட்டது."
         )
     }
 
