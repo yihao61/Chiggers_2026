@@ -8,6 +8,12 @@ val geminiApiKey: String = listOf("local.properties", ".env")
     .map { file -> Properties().apply { file.inputStream().use { load(it) } }.getProperty("GEMINI_API_KEY", "") }
     .firstOrNull { it.isNotBlank() }.orEmpty().trim().trim('"')
 
+val routesApiKey = listOf("local.properties", ".env")
+    .map { rootProject.file(it) }
+    .filter { it.exists() }
+    .map { file -> Properties().apply { file.inputStream().use { load(it) } }.getProperty("ROUTES_API_KEY", "") }
+    .firstOrNull { it.isNotBlank() }.orEmpty().trim().trim('"')
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -29,6 +35,8 @@ android {
         versionName = "1.0"
 
         buildConfigField("String", "GEMINI_API_KEY", "\"$geminiApiKey\"")
+
+        buildConfigField("String", "ROUTES_API_KEY", "\"$routesApiKey\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

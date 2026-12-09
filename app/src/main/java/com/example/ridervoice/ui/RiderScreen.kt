@@ -51,13 +51,11 @@ internal data class RiderViewState(
     val strictness: Strictness,
     val deliveryApps: Set<DeliveryApp>,
     val endedPlatforms: Set<String>,
-    val priorityId: Long?
 )
 
 internal class RiderScreen(
     private val activity: Activity,
     private val onShift: () -> Unit,
-    private val onPrioritize: (Delivery) -> Unit,
     private val onEndPlatform: (DeliveryApp) -> Unit,
     private val earnings: (String?) -> List<EarningsDay>,
     private val onAccept: () -> Unit,
@@ -384,12 +382,6 @@ internal class RiderScreen(
             content.add(text(string(R.string.active_delivery), 18, ink, true), 16)
             for (delivery in screen.deliveries) {
                 content.add(deliveryCard(screen, delivery), 10)
-                if (screen.deliveries.size > 1) {
-                    val selected = screen.priorityId == delivery.order.id
-                    content.add(settingOption(
-                        string(R.string.priority_delivery, delivery.order.platform), selected
-                    ) { onPrioritize(delivery) }, 6)
-                }
             }
         }
 

@@ -111,4 +111,7 @@
     <string name="voice_normal">标准</string>
     <string name="voice_relaxed">宽松</string>
     <string name="waiting_for_wake">说“骑手”来唤醒我</string>
+    <string name="route_estimates_unavailable">无法估算路线时间。正在打开单站导航。</string>
+    <string name="route_deadline_risk">订单可能无法按时送达。</string>
+    <string name="route_deadlines_unknown">缺少送达时限，预计时间仅供参考。</string>
 </resources>

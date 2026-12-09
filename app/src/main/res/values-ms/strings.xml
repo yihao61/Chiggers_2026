@@ -111,4 +111,7 @@
     <string name="voice_normal">Biasa</string>
     <string name="voice_relaxed">Longgar</string>
     <string name="waiting_for_wake">Sebut “Rider” untuk bercakap</string>
+    <string name="route_estimates_unavailable">Anggaran laluan tidak tersedia. Membuka arah ke satu hentian.</string>
+    <string name="route_deadline_risk">Penghantaran berisiko lewat.</string>
+    <string name="route_deadlines_unknown">Tarikh akhir penghantaran tidak tersedia. Anggaran masa adalah sementara.</string>
 </resources>

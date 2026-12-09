@@ -40,7 +40,10 @@ data class Order(
     val pickup: String,
     val dropoff: String,
     val feeCents: Int,
-    val distanceM: Int
+    val distanceM: Int,
+    val deliverByMillis: Long? = null,
+    val readyAtMillis: Long? = null,
+    val pickupByMillis: Long? = null
 ) {
     val fee: String get() = formatCents(feeCents.toLong())
     val km: String get() = String.format(Locale.US, "%.1f km", distanceM / 1000.0)
@@ -58,15 +61,15 @@ data class EarningsDay(val date: String, val cents: Long, val deliveries: Int)
 data class RiderSummary(val earnedToday: Long, val deliveredToday: Int)
 
 class OrderDb(context: Context, databaseName: String = "orders.db") :
-    SQLiteOpenHelper(context, databaseName, null, 3) {
+    SQLiteOpenHelper(context, databaseName, null, 4) {
 
-    private val orderColumns = "id, platform, restaurant, pickup, dropoff, fee_cents, distance_m"
+    private val orderColumns = "id, platform, restaurant, pickup, dropoff, fee_cents, distance_m, deliver_by"
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             "CREATE TABLE orders (id INTEGER PRIMARY KEY AUTOINCREMENT, platform TEXT, restaurant TEXT, " +
                 "pickup TEXT, dropoff TEXT, fee_cents INTEGER, distance_m INTEGER, status TEXT, " +
-                "delivery_stage TEXT, delivered_at INTEGER)"
+                "delivery_stage TEXT, delivered_at INTEGER, deliver_by INTEGER)"
         )
         installDeliveryIndex(db)
         seed(db)
@@ -88,6 +91,10 @@ class OrderDb(context: Context, databaseName: String = "orders.db") :
             db.execSQL("DROP INDEX IF EXISTS orders_one_active_delivery")
             installDeliveryIndex(db)
             version = 3
+        }
+        if (version == 3) {
+            db.execSQL("ALTER TABLE orders ADD COLUMN deliver_by INTEGER")
+            version = 4
         }
         if (version != newVersion) error("Missing orders migration from $oldVersion to $newVersion")
     }
@@ -164,7 +171,7 @@ class OrderDb(context: Context, databaseName: String = "orders.db") :
     }
 
     private fun Cursor.order() = Order(
-        getLong(0), getString(1), getString(2), getString(3), getString(4), getInt(5), getInt(6)
+        getLong(0), getString(1), getString(2), getString(3), getString(4), getInt(5), getInt(6), if (isNull(7)) null else getLong(7)
     )
 
     /** A random pending order, so offers don't always arrive in the same order. */
@@ -197,7 +204,7 @@ class OrderDb(context: Context, databaseName: String = "orders.db") :
             "SELECT $orderColumns, delivery_stage FROM orders " +
                 "WHERE status = 'ACCEPTED' AND delivery_stage IN ('PICKUP', 'DROPOFF') ORDER BY id", null
         ).use { c ->
-            buildList { while (c.moveToNext()) add(Delivery(c.order(), DeliveryStage.valueOf(c.getString(7)))) }
+            buildList { while (c.moveToNext()) add(Delivery(c.order(), DeliveryStage.valueOf(c.getString(8)))) }
         }
 
     /** The platforms that currently have an in-progress delivery. */
@@ -223,11 +230,12 @@ class OrderDb(context: Context, databaseName: String = "orders.db") :
      * The platform that will be shown is passed in (orders are assigned a platform when offered),
      * and the guard matches on that same platform so each platform carries one delivery at a time.
      */
-    fun acceptForDelivery(id: Long, platform: String? = null): Boolean =
+    fun acceptForDelivery(id: Long, platform: String? = null, deliverByMillis: Long? = null): Boolean =
         writableDatabase.update(
             "orders", ContentValues().apply {
                 put("status", OrderStatus.ACCEPTED.name)
                 put("delivery_stage", DeliveryStage.PICKUP.name)
+                if (deliverByMillis != null) put("deliver_by", deliverByMillis)
                 if (platform != null) put("platform", platform)
             },
             "id = ? AND status = 'PENDING' AND NOT EXISTS (" +
@@ -316,8 +324,8 @@ class OrderDb(context: Context, databaseName: String = "orders.db") :
         ).use { c ->
             buildList {
                 while (c.moveToNext()) {
-                    add(OrderRecord(c.order(), OrderStatus.valueOf(c.getString(7)),
-                        c.getString(8)?.let(DeliveryStage::valueOf)))
+                    add(OrderRecord(c.order(), OrderStatus.valueOf(c.getString(8)),
+                        c.getString(9)?.let(DeliveryStage::valueOf)))
                 }
             }
         }

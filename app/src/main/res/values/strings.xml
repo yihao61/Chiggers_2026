@@ -121,4 +121,7 @@
     <string name="end_platform_shift">End %1$s shift</string>
     <string name="platform_shift_ended">%1$s shift ended</string>
     <string name="priority_delivery">Prioritize %1$s</string>
+    <string name="route_estimates_unavailable">Route estimates unavailable. Opening directions for one stop.</string>
+    <string name="route_deadline_risk">Delivery deadline at risk.</string>
+    <string name="route_deadlines_unknown">Delivery deadline unavailable. Timing is provisional.</string>
 </resources>

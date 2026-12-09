@@ -9,6 +9,11 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.location.Location
+import android.location.LocationManager
+import androidx.core.location.LocationManagerCompat
+import androidx.core.os.CancellationSignal
+import kotlin.coroutines.resume
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -43,6 +48,12 @@ import com.example.ridervoice.voice.deliverySummarySpeech
 import com.example.ridervoice.voice.shiftSpeech
 import com.example.ridervoice.voice.withRiderLanguage
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import com.example.ridervoice.orders.RoadEtas
+import com.example.ridervoice.orders.SmartRouting
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -76,7 +87,6 @@ class MainActivity : ComponentActivity() {
     private var foreground = false
     private var onShift = false
     private var endedPlatforms = emptySet<String>()
-    private var priorityId: Long? = null
     private var requestingMicrophone = false
     private var offer: Offer? = null
     private var deliveries: List<Delivery> = emptyList()
@@ -85,6 +95,14 @@ class MainActivity : ComponentActivity() {
     private var classification: Job? = null
     private var message: String? = null
     private val speech get() = language.shiftSpeech
+
+    private var routeRequest: Job? = null
+    private var pendingDirections: Delivery? = null
+    private val locationRequest = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        val current = pendingDirections
+        pendingDirections = null
+        if (current != null && current in deliveries) directions(current, requestPermission = false)
+    }
 
     private val microphoneRequest = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         if (requestingMicrophone) {
@@ -129,7 +147,6 @@ class MainActivity : ComponentActivity() {
         deliveries = db.activeDeliveries()
         onShift = savedInstanceState?.getBoolean("shift") == true
         endedPlatforms = savedInstanceState?.getStringArrayList("ended_platforms")?.toSet().orEmpty()
-        priorityId = savedInstanceState?.getLong("priority_id")?.takeIf { it > 0 }
         requestingMicrophone = savedInstanceState?.getBoolean("requesting_microphone") == true
         if (onShift) {
             val id = savedInstanceState?.getLong("offer_id") ?: 0
@@ -140,12 +157,11 @@ class MainActivity : ComponentActivity() {
         screen = RiderScreen(
             activity = this,
             onShift = ::toggleShift,
-            onPrioritize = { priorityId = it.order.id; render() },
             onEndPlatform = { endPlatform(it.label) },
             earnings = db::earningsByDay,
             onAccept = { decide(OrderStatus.ACCEPTED) },
             onReject = { decide(OrderStatus.REJECTED) },
-            onDirections = ::directions,
+            onDirections = { directions(it) },
             onAdvance = ::advanceFromTap,
             onConfirm = ::confirmDropoff,
             onCancel = ::cancelDropoff,
@@ -173,7 +189,6 @@ class MainActivity : ComponentActivity() {
         super.onSaveInstanceState(outState)
         outState.putBoolean("shift", onShift)
         outState.putStringArrayList("ended_platforms", ArrayList(endedPlatforms))
-        outState.putLong("priority_id", priorityId ?: 0)
         outState.putBoolean("requesting_microphone", requestingMicrophone)
         outState.putLong("offer_id", offer?.order?.id ?: 0)
         outState.putString("offer_platform", offer?.order?.platform)
@@ -183,8 +198,8 @@ class MainActivity : ComponentActivity() {
     private fun render() {
         screen.render(RiderViewState(
             onShift, language, travelMode, db.summary(), offer?.order,
-            deliveries.sortedByDescending { it.order.id == priorityId }, confirmationFor, message,
-            strictness, deliveryApps, endedPlatforms, priorityId
+            deliveries, confirmationFor, message,
+            strictness, deliveryApps, endedPlatforms
         ))
         if (offer?.deadline != null) {
             screen.showTimeLeft((checkNotNull(offer?.deadline) - elapsedRealtime()).coerceAtLeast(0), DECISION_MS)
@@ -221,7 +236,6 @@ class MainActivity : ComponentActivity() {
         if (onShift) return
         onShift = true
         endedPlatforms = emptySet()
-        priorityId = null
         deliveries = db.activeDeliveries()
         if (deliveries.isEmpty()) db.refillQueue()
         clearInteraction()
@@ -242,7 +256,6 @@ class MainActivity : ComponentActivity() {
         db.closeShiftOrders(offer?.order, platform = null)
         deliveries = db.activeDeliveries()
         endedPlatforms = emptySet()
-        priorityId = null
         requestingMicrophone = false
         offer = null
         handler.removeCallbacksAndMessages(null)
@@ -311,7 +324,8 @@ class MainActivity : ComponentActivity() {
         val expired = current.deadline?.let { elapsedRealtime() >= it } == true
         val outcome = if (expired) OrderStatus.EXPIRED else requested
         val decided = if (outcome == OrderStatus.ACCEPTED) {
-            db.acceptForDelivery(current.order.id, current.order.platform)
+            db.acceptForDelivery(current.order.id, current.order.platform,
+                deliverByMillis = System.currentTimeMillis() + 35 * 60_000L)
         } else db.finish(current.order.id, outcome, current.order.platform)
 
         val acceptedPlatform = current.order.platform
@@ -433,31 +447,96 @@ class MainActivity : ComponentActivity() {
         say(speech.cancelled) { readyForWork() }
     }
 
-    private fun directions(current: Delivery) {
-        if (offer?.let { it.deadline == null } == true) return
-        if (confirmationFor != null && confirmationFor != current.order.id) {
+    private fun directions(current: Delivery, requestPermission: Boolean = true) {
+        if (offer?.let { it.deadline == null } == true || current !in deliveries) return
+        if (confirmationFor != null) {
             say(speech.unavailable)
             return
         }
-        say(spokenDestination(current)) {
-            if (current in deliveries) {
-                val address = Uri.encode(current.destination + ", Singapore")
-                val nextStop = deliveries.firstOrNull { current.order.id == priorityId && it != current }
-                val routeBuilder = Uri.parse("https://www.google.com/maps/dir/")
-                    .buildUpon()
-                    .appendQueryParameter("api", "1")
-                    .appendQueryParameter("destination", (nextStop ?: current).destination + ", Singapore")
-                    .appendQueryParameter("travelmode", travelMode.mapsValue)
-                    .appendQueryParameter("dir_action", "navigate")
-                if (nextStop != null) routeBuilder.appendQueryParameter("waypoints", current.destination + ", Singapore")
-                val maps = Intent(Intent.ACTION_VIEW, routeBuilder.build()).setPackage("com.google.android.apps.maps")
-                val otherMaps = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=$address"))
-                if (!openMap(maps) && !openMap(otherMaps)) {
-                    message = string(R.string.maps_not_found)
-                    render()
-                    say(speech.mapsUnavailable)
+        routeRequest?.cancel()
+        val active = deliveries.toList()
+        val mode = travelMode
+        val key = BuildConfig.ROUTES_API_KEY
+        if (active.size > 1 && key.isNotBlank() && !locationAllowed() && requestPermission) {
+            pendingDirections = current
+            locationRequest.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+            return
+        }
+        routeRequest = lifecycleScope.launch {
+            val plan = if (active.size > 1 && key.isNotBlank() && locationAllowed()) {
+                riderLocation()?.let { location ->
+                    withContext(Dispatchers.IO) {
+                        val stops = SmartRouting.stops(active)
+                        val legs = try {
+                            RoadEtas.fetch(key, location, stops, mode)
+                        } catch (_: java.io.IOException) {
+                            null
+                        } catch (_: org.json.JSONException) {
+                            null
+                        }
+                        legs?.let { SmartRouting.plan(stops, System.currentTimeMillis()) { from, to -> it[from to to] } }
+                    }
                 }
+            } else null
+            if (!foreground || !onShift || deliveries != active || travelMode != mode ||
+                confirmationFor != null || offer?.let { it.deadline == null } == true) return@launch
+            val stops = plan?.stops?.map { it.delivery } ?: listOf(current)
+            val warning = when {
+                plan == null && active.size > 1 -> string(R.string.route_estimates_unavailable)
+                plan?.minimumSlack?.let { it < 0 } == true -> string(R.string.route_deadline_risk)
+                plan != null && !plan.deadlinesKnown -> string(R.string.route_deadlines_unknown)
+                else -> null
             }
+            message = warning
+            render()
+            say(listOfNotNull(warning, spokenDestination(stops.first())).joinToString(" ")) {
+                if (deliveries == active && travelMode == mode && confirmationFor == null &&
+                    offer?.let { it.deadline == null } != true) openDirections(stops, mode)
+            }
+        }
+    }
+
+    private fun locationAllowed(): Boolean =
+        checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    private suspend fun riderLocation(): Location? = withTimeoutOrNull(5_000L) {
+        suspendCancellableCoroutine { continuation ->
+            val manager = getSystemService(LocationManager::class.java)
+            val provider = listOf(LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER)
+                .firstOrNull { manager.isProviderEnabled(it) }
+            if (provider == null) {
+                continuation.resume(null)
+                return@suspendCancellableCoroutine
+            }
+            val cancellation = CancellationSignal()
+            continuation.invokeOnCancellation { cancellation.cancel() }
+            try {
+                LocationManagerCompat.getCurrentLocation(manager, provider, cancellation, { handler.post(it) }) {
+                    if (continuation.isActive) continuation.resume(it)
+                }
+            } catch (_: SecurityException) {
+                if (continuation.isActive) continuation.resume(null)
+            } catch (_: IllegalArgumentException) {
+                if (continuation.isActive) continuation.resume(null)
+            }
+        }
+    }
+
+    private fun openDirections(stops: List<Delivery>, mode: TravelMode) {
+        val addresses = stops.map { it.destination + ", Singapore" }
+        val route = Uri.parse("https://www.google.com/maps/dir/").buildUpon()
+            .appendQueryParameter("api", "1")
+            .appendQueryParameter("destination", addresses.last())
+            .appendQueryParameter("travelmode", mode.mapsValue)
+            .appendQueryParameter("dir_action", "navigate")
+        if (addresses.size > 1) route.appendQueryParameter("waypoints", addresses.dropLast(1).joinToString("|"))
+        val maps = Intent(Intent.ACTION_VIEW, route.build()).setPackage("com.google.android.apps.maps")
+        val otherMaps = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(addresses.first())))
+        if (!openMap(maps) && !openMap(otherMaps)) {
+            message = string(R.string.maps_not_found)
+            render()
+            say(speech.mapsUnavailable)
         }
     }
 
@@ -701,9 +780,10 @@ class MainActivity : ComponentActivity() {
             Command.STATUS -> reportStatus()
             Command.HELP -> say(help())
             Command.DIRECTIONS -> {
-                val target = deliveries.firstOrNull { platform == null && it.order.id == priorityId }
-                    ?: resolveDelivery(platform, stage = null)
-                target?.let(::directions)
+                val target = if (platform == null) deliveries.firstOrNull()
+                    else resolveDelivery(platform, stage = null)
+                if (target == null && platform == null) say(speech.unavailable)
+                target?.let { directions(it) }
             }
             Command.PAUSE, Command.RESUME -> say(speech.unavailable)
             Command.END_SHIFT -> if (platform != null) endPlatform(platform)

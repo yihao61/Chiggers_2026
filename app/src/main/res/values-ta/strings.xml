@@ -111,4 +111,7 @@
     <string name="voice_normal">இயல்பு</string>
     <string name="voice_relaxed">தளர்வு</string>
     <string name="waiting_for_wake">பேச “ஓட்டுநர்” என்று சொல்லுங்கள்</string>
+    <string name="route_estimates_unavailable">பாதை நேர மதிப்பீடு கிடைக்கவில்லை. ஒரு நிறுத்தத்திற்கான வழி திறக்கப்படுகிறது.</string>
+    <string name="route_deadline_risk">விநியோகம் தாமதமாக வாய்ப்புள்ளது.</string>
+    <string name="route_deadlines_unknown">விநியோகக் காலக்கெடு கிடைக்கவில்லை. நேரம் தற்காலிக மதிப்பீடு.</string>
 </resources>

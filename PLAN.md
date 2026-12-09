@@ -10,6 +10,7 @@ rider UI, order intake and persistence, voice controls, and app flow.
 - [x] Give riders a focused shift screen and an at-a-glance layout for offers and the active delivery.
 - [x] Support wake-gated shift controls, order decisions, directions, pickup, and drop-off by voice with tap fallback.
 - [x] Keep route and progress available across navigation handoffs and app restarts.
+- [ ] **Directions (Codex):** Verify deadline-aware Smart Routing from voice and Orders on a device with Routes API access.
 
 The debug APK assembled. An isolated Android emulator preview showed the shift home, live offer, pickup, drop-off, and confirmation screens. A delivery reopened at the saved drop-off stage and credited its $7.20 fee after confirmation. Voice validation on a physical device and Firebase integration are deferred.
 
