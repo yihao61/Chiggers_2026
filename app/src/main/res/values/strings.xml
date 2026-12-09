@@ -1,6 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Rider Voice</string>
+    <string name="stats">Stats</string>
+    <string name="delivery_time">Delivery time</string>
+    <string name="avg_today">Avg today</string>
+    <string name="avg_all_time">Avg all time</string>
+    <string name="fastest_delivery">Fastest delivery</string>
+    <string name="earnings">Earnings</string>
+    <string name="earned_today">Today</string>
+    <string name="earned_all_time">All time</string>
+    <string name="deliveries">Deliveries</string>
+    <string name="delivered_today">Today</string>
+    <string name="delivered_all_time">All time</string>
+    <string name="acceptance_rate">Acceptance rate</string>
+    <string name="offers_rejected">Rejected / timed out</string>
+    <string name="deliveries_per_month">Deliveries per month</string>
+    <string name="no_deliveries_yet">Complete a delivery to see your monthly stats.</string>
+    <string name="month_summary">%1$d orders · %2$s</string>
+    <string name="delivering_for">Delivering for</string>
     <string name="off_shift">Off shift</string>
     <string name="on_shift">On shift</string>
     <string name="offers_paused">Offers paused</string>

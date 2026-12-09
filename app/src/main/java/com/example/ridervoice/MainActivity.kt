@@ -170,7 +170,8 @@ class MainActivity : ComponentActivity() {
             onStrictness = ::selectStrictness,
             onDeliveryApp = ::toggleDeliveryApp,
             onRefill = ::refillQueue,
-            onResetSampleData = if (debuggable) ::confirmResetSampleData else null
+            onResetSampleData = if (debuggable) ::confirmResetSampleData else null,
+            stats = { db.stats() }
         )
         voice = Voice(this, language, ::onRecognitionFinal) {
             voiceStatus = it

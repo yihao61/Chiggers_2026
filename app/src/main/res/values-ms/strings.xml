@@ -1,6 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Rider Voice</string>
+    <string name="stats">Statistik</string>
+    <string name="delivery_time">Masa penghantaran</string>
+    <string name="avg_today">Purata hari ini</string>
+    <string name="avg_all_time">Purata keseluruhan</string>
+    <string name="fastest_delivery">Penghantaran terpantas</string>
+    <string name="earnings">Pendapatan</string>
+    <string name="earned_today">Hari ini</string>
+    <string name="earned_all_time">Keseluruhan</string>
+    <string name="deliveries">Penghantaran</string>
+    <string name="delivered_today">Hari ini</string>
+    <string name="delivered_all_time">Keseluruhan</string>
+    <string name="acceptance_rate">Kadar terima</string>
+    <string name="offers_rejected">Ditolak / tamat masa</string>
+    <string name="deliveries_per_month">Penghantaran sebulan</string>
+    <string name="no_deliveries_yet">Selesaikan satu penghantaran untuk melihat statistik bulanan.</string>
+    <string name="month_summary">%1$d pesanan · %2$s</string>
+    <string name="delivering_for">Menghantar selama</string>
     <string name="off_shift">Di luar syif</string>
     <string name="on_shift">Dalam syif</string>
     <string name="offers_paused">Tawaran dijeda</string>

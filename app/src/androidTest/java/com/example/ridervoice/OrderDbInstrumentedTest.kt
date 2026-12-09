@@ -140,6 +140,50 @@ class OrderDbInstrumentedTest {
         }
     }
 
+    @Test
+    fun statsRecordDeliveryTimeAndRollUpEarningsAndCounts() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "stats-test-${UUID.randomUUID()}.db"
+        try {
+            OrderDb(context, name).use { db ->
+                // No deliveries yet: times are null, counts and months empty.
+                db.stats().let { s ->
+                    assertEquals(null, s.avgDeliveryMsAllTime)
+                    assertEquals(0, s.deliveredAllTime)
+                    assertTrue(s.months.isEmpty())
+                }
+
+                val order = checkNotNull(db.nextPending())
+                assertTrue(db.acceptForDelivery(order.id, "Grab"))
+                assertTrue(db.finish(checkNotNull(db.somePending(5).first { it.id != order.id }).id, OrderStatus.REJECTED))
+                val pickup = db.activeDeliveries().single()
+                assertEquals(DeliveryStage.PICKUP, pickup.stage)
+                assertTrue(db.advance(pickup))                                   // stamps picked_up_at
+                val dropoff = db.activeDeliveries().single()
+                assertEquals(DeliveryStage.DROPOFF, dropoff.stage)
+                assertTrue(dropoff.pickedUpAt != null && dropoff.pickedUpAt!! > 0)
+                assertTrue(db.advance(dropoff))                                  // stamps delivered_at
+
+                db.stats().let { s ->
+                    assertEquals(1, s.deliveredAllTime)
+                    assertEquals(1, s.deliveredToday)
+                    assertEquals(order.feeCents.toLong(), s.earnedAllTimeCents)
+                    assertEquals(1, s.acceptedAllTime)
+                    assertEquals(1, s.rejectedAllTime)
+                    assertTrue("avg should be recorded", s.avgDeliveryMsAllTime != null)
+                    assertTrue(checkNotNull(s.avgDeliveryMsAllTime) >= 0)
+                    assertEquals(s.avgDeliveryMsAllTime, s.fastestDeliveryMs)
+                    assertEquals(1, s.months.size)
+                    assertEquals(1, s.months.single().deliveries)
+                    assertEquals(order.feeCents.toLong(), s.months.single().earnedCents)
+                    assertEquals(0.5, checkNotNull(s.acceptanceRate), 0.0001)
+                }
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
     private companion object {
         const val SEED_ORDERS = 40
     }
