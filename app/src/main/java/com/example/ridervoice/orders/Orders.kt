@@ -16,7 +16,7 @@ enum class DeliveryStage { PICKUP, DROPOFF, DELIVERED }
 
 internal enum class DeliveryApp(val label: String, val color: Int) {
     GRAB("Grab", 0xFF6DE8A4.toInt()),
-    FOODPANDA("foodpanda", 0xFFFF96BE.toInt()),
+    FOODPANDA("Foodpanda", 0xFFFF96BE.toInt()),
     DELIVEROO("Deliveroo", 0xFF6DE1DD.toInt())
 }
 
@@ -85,14 +85,51 @@ class OrderDb(context: Context, databaseName: String = "orders.db") :
     }
 
     private fun seed(db: SQLiteDatabase) {
-        add(db, "Green", "Ah Hock Chicken Rice", "Bedok", "Tampines", 720, 3200)
-        add(db, "Pink", "Mama Prata Corner", "Punggol", "Sengkang", 540, 2100)
-        add(db, "Green", "Wok This Way", "Toa Payoh", "Bishan", 600, 2800)
-        add(db, "Pink", "Bubble Tea Lab", "Clementi", "Tuas", 980, 14500)
-        add(db, "Green", "Satay Station", "Hougang", "Serangoon", 650, 3000)
-        add(db, "Pink", "Joo Chiat Noodle Bar", "Joo Chiat", "Marine Parade", 425, 1200)
-        add(db, "Green", "Northpoint Bento", "Yishun", "Sembawang", 815, 3700)
-        add(db, "Pink", "Holland Village Bakery", "Holland Village", "Bukit Timah", 1045, 5200)
+        add(db, "Grab", "Ah Hock Chicken Rice", "Bedok", "Tampines", 720, 3200)
+        add(db, "Foodpanda", "Mama Prata Corner", "Punggol", "Sengkang", 540, 2100)
+        add(db, "Grab", "Wok This Way", "Toa Payoh", "Bishan", 600, 2800)
+        add(db, "Foodpanda", "Bubble Tea Lab", "Clementi", "Tuas", 980, 14500)
+        add(db, "Grab", "Satay Station", "Hougang", "Serangoon", 650, 3000)
+        add(db, "Foodpanda", "Joo Chiat Noodle Bar", "Joo Chiat", "Marine Parade", 425, 1200)
+        add(db, "Grab", "Northpoint Bento", "Yishun", "Sembawang", 815, 3700)
+        add(db, "Foodpanda", "Holland Village Bakery", "Holland Village", "Bukit Timah", 1045, 5200)
+        add(db, "Grab", "Tiong Bahru Roast Pork", "Tiong Bahru", "Outram", 480, 1500)
+        add(db, "Foodpanda", "Geylang Lor 9 Beef Kway Teow", "Geylang", "Kallang", 560, 2400)
+        add(db, "Deliveroo", "Changi Nasi Lemak", "Changi", "Pasir Ris", 690, 4100)
+        add(db, "Foodpanda", "Jurong Point Dumplings", "Jurong West", "Boon Lay", 735, 3300)
+        add(db, "Grab", "Katong Laksa House", "Katong", "Eunos", 505, 1800)
+        add(db, "Foodpanda", "Ang Mo Kio Fishball Noodles", "Ang Mo Kio", "Yio Chu Kang", 440, 1600)
+        add(db, "Deliveroo", "Woodlands Mala Pot", "Woodlands", "Admiralty", 870, 3900)
+        add(db, "Foodpanda", "Chinatown Dim Sum", "Chinatown", "Tanjong Pagar", 620, 2200)
+        add(db, "Grab", "Little India Briyani", "Little India", "Rochor", 575, 1900)
+        add(db, "Deliveroo", "Orchard Sushi Express", "Orchard", "Somerset", 1120, 2600)
+        add(db, "Grab", "Bukit Batok Prawn Mee", "Bukit Batok", "Bukit Gombak", 460, 1700)
+        add(db, "Foodpanda", "Sengkang Korean BBQ", "Sengkang", "Buangkok", 940, 3100)
+        add(db, "Deliveroo", "Pasir Ris Seafood", "Pasir Ris", "Tampines", 1280, 5600)
+        add(db, "Foodpanda", "Marina Bay Poke Bowl", "Marina Bay", "Raffles Place", 985, 2300)
+        add(db, "Grab", "Novena Cafe Brunch", "Novena", "Newton", 760, 2700)
+        add(db, "Deliveroo", "Clementi Western Grill", "Clementi", "Dover", 690, 2000)
+        add(db, "Grab", "Simei Vegetarian", "Simei", "Tampines", 410, 2500)
+        add(db, "Deliveroo", "Harbourfront Teppanyaki", "Harbourfront", "Telok Blangah", 1340, 3400)
+        add(db, "Grab", "Queenstown Chicken Chop", "Queenstown", "Commonwealth", 530, 1800)
+        add(db, "Foodpanda", "Kovan Fried Hokkien Mee", "Kovan", "Hougang", 480, 2100)
+        add(db, "Deliveroo", "Lavender Thai Boat Noodles", "Lavender", "Bugis", 595, 1600)
+        add(db, "Foodpanda", "Boon Keng Economic Rice", "Boon Keng", "Farrer Park", 390, 1400)
+        add(db, "Deliveroo", "Sembawang Hotpot", "Sembawang", "Yishun", 910, 3600)
+        add(db, "Foodpanda", "Tampines Mala Xiang Guo", "Tampines", "Simei", 820, 2900)
+        add(db, "Deliveroo", "Dhoby Ghaut Ramen Bar", "Dhoby Ghaut", "City Hall", 1050, 1500)
+        add(db, "Foodpanda", "Paya Lebar Burger Joint", "Paya Lebar", "Aljunied", 715, 2300)
+        add(db, "Deliveroo", "Bukit Panjang Roti Prata", "Bukit Panjang", "Choa Chu Kang", 455, 3800)
+        add(db, "Foodpanda", "Serangoon Banana Leaf", "Serangoon", "Kovan", 640, 2000)
+        add(db, "Grab", "Marsiling Fish Soup", "Marsiling", "Woodlands", 500, 2600)
+        add(db, "Deliveroo", "Redhill Char Kway Teow", "Redhill", "Tiong Bahru", 470, 1900)
+        add(db, "Grab", "Expo Bak Kut Teh", "Expo", "Changi", 680, 4300)
+        add(db, "Foodpanda", "Botanic Gardens Salad Co", "Botanic Gardens", "Holland Village", 890, 2200)
+        add(db, "Deliveroo", "MacPherson Zi Char", "MacPherson", "Ubi", 560, 1700)
+        add(db, "Foodpanda", "Telok Ayer Taco Stand", "Telok Ayer", "Tanjong Pagar", 775, 1300)
+        add(db, "Grab", "Jalan Besar Kaya Toast", "Jalan Besar", "Lavender", 360, 1500)
+        add(db, "Deliveroo", "Bishan Donburi House", "Bishan", "Ang Mo Kio", 845, 2800)
+        add(db, "Grab", "Tuas Trucker Canteen", "Tuas", "Jurong West", 1420, 12800)
     }
 
     private fun add(

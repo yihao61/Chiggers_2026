@@ -115,7 +115,7 @@ class OrderFlowInstrumentedTest {
         beforeShift = { activity ->
             tapDescription(activity, "Settings")
             tapDescription(activity, "Grab")
-            tapDescription(activity, "foodpanda")
+            tapDescription(activity, "Foodpanda")
             tapDescription(activity, "Strict")
             activity.onActivity {
                 val root = it.findViewById<View>(android.R.id.content)
