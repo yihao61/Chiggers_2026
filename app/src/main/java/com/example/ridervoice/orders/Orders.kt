@@ -56,7 +56,7 @@ data class OrderRecord(val order: Order, val status: OrderStatus, val stage: Del
 data class RiderSummary(val earnedToday: Long, val deliveredToday: Int)
 
 class OrderDb(context: Context, databaseName: String = "orders.db") :
-    SQLiteOpenHelper(context, databaseName, null, 2) {
+    SQLiteOpenHelper(context, databaseName, null, 3) {
 
     private val orderColumns = "id, platform, restaurant, pickup, dropoff, fee_cents, distance_m"
 
@@ -71,15 +71,29 @@ class OrderDb(context: Context, databaseName: String = "orders.db") :
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        if (oldVersion != 1 || newVersion != 2) error("Missing orders migration from $oldVersion to $newVersion")
-        db.execSQL("ALTER TABLE orders ADD COLUMN delivery_stage TEXT")
-        db.execSQL("ALTER TABLE orders ADD COLUMN delivered_at INTEGER")
-        installDeliveryIndex(db)
+        var version = oldVersion
+        if (version == 1) {
+            db.execSQL("ALTER TABLE orders ADD COLUMN delivery_stage TEXT")
+            db.execSQL("ALTER TABLE orders ADD COLUMN delivered_at INTEGER")
+            db.execSQL(
+                "CREATE UNIQUE INDEX orders_one_active_delivery ON orders(status) " +
+                    "WHERE status = 'ACCEPTED' AND delivery_stage IN ('PICKUP', 'DROPOFF')"
+            )
+            version = 2
+        }
+        if (version == 2) {
+            // Allow one active delivery per platform instead of one overall.
+            db.execSQL("DROP INDEX IF EXISTS orders_one_active_delivery")
+            installDeliveryIndex(db)
+            version = 3
+        }
+        if (version != newVersion) error("Missing orders migration from $oldVersion to $newVersion")
     }
 
     private fun installDeliveryIndex(db: SQLiteDatabase) {
+        // One active (not yet delivered) order per platform at a time.
         db.execSQL(
-            "CREATE UNIQUE INDEX orders_one_active_delivery ON orders(status) " +
+            "CREATE UNIQUE INDEX orders_one_active_delivery_per_platform ON orders(platform) " +
                 "WHERE status = 'ACCEPTED' AND delivery_stage IN ('PICKUP', 'DROPOFF')"
         )
     }
@@ -151,21 +165,45 @@ class OrderDb(context: Context, databaseName: String = "orders.db") :
         getLong(0), getString(1), getString(2), getString(3), getString(4), getInt(5), getInt(6)
     )
 
+    /** A random pending order, so offers don't always arrive in the same order. */
     fun nextPending(): Order? =
         readableDatabase.rawQuery(
-            "SELECT $orderColumns FROM orders WHERE status = 'PENDING' ORDER BY id LIMIT 1", null
+            "SELECT $orderColumns FROM orders WHERE status = 'PENDING' ORDER BY RANDOM() LIMIT 1", null
         ).use { if (it.moveToFirst()) it.order() else null }
+
+    /**
+     * Up to [limit] random pending orders. The caller assigns each order a platform and picks the
+     * first whose platform has no active delivery, so a busy platform is skipped without the
+     * database needing to know how platforms are assigned.
+     */
+    fun somePending(limit: Int): List<Order> =
+        readableDatabase.rawQuery(
+            "SELECT $orderColumns FROM orders WHERE status = 'PENDING' ORDER BY RANDOM() LIMIT $limit", null
+        ).use { c -> buildList { while (c.moveToNext()) add(c.order()) } }
 
     fun pendingOrder(id: Long): Order? =
         readableDatabase.rawQuery(
             "SELECT $orderColumns FROM orders WHERE id = ? AND status = 'PENDING'", arrayOf(id.toString())
         ).use { if (it.moveToFirst()) it.order() else null }
 
-    fun activeDelivery(): Delivery? =
+    /** The oldest in-progress delivery, or null. Prefer [activeDeliveries] for the full list. */
+    fun activeDelivery(): Delivery? = activeDeliveries().firstOrNull()
+
+    /** Every in-progress delivery, at most one per platform, oldest first. */
+    fun activeDeliveries(): List<Delivery> =
         readableDatabase.rawQuery(
             "SELECT $orderColumns, delivery_stage FROM orders " +
-                "WHERE status = 'ACCEPTED' AND delivery_stage IN ('PICKUP', 'DROPOFF') LIMIT 1", null
-        ).use { if (it.moveToFirst()) Delivery(it.order(), DeliveryStage.valueOf(it.getString(7))) else null }
+                "WHERE status = 'ACCEPTED' AND delivery_stage IN ('PICKUP', 'DROPOFF') ORDER BY id", null
+        ).use { c ->
+            buildList { while (c.moveToNext()) add(Delivery(c.order(), DeliveryStage.valueOf(c.getString(7)))) }
+        }
+
+    /** The platforms that currently have an in-progress delivery. */
+    fun busyPlatforms(): Set<String> =
+        readableDatabase.rawQuery(
+            "SELECT DISTINCT platform FROM orders " +
+                "WHERE status = 'ACCEPTED' AND delivery_stage IN ('PICKUP', 'DROPOFF')", null
+        ).use { c -> buildSet { while (c.moveToNext()) add(c.getString(0)) } }
 
     fun finish(id: Long, status: OrderStatus, platform: String? = null): Boolean {
         require(status != OrderStatus.PENDING)
@@ -178,6 +216,11 @@ class OrderDb(context: Context, databaseName: String = "orders.db") :
         ) == 1
     }
 
+    /**
+     * Accepts the order for delivery, but only if its platform has no active delivery yet.
+     * The platform that will be shown is passed in (orders are assigned a platform when offered),
+     * and the guard matches on that same platform so each platform carries one delivery at a time.
+     */
     fun acceptForDelivery(id: Long, platform: String? = null): Boolean =
         writableDatabase.update(
             "orders", ContentValues().apply {
@@ -186,8 +229,9 @@ class OrderDb(context: Context, databaseName: String = "orders.db") :
                 if (platform != null) put("platform", platform)
             },
             "id = ? AND status = 'PENDING' AND NOT EXISTS (" +
-                "SELECT 1 FROM orders WHERE status = 'ACCEPTED' AND delivery_stage IN ('PICKUP', 'DROPOFF'))",
-            arrayOf(id.toString())
+                "SELECT 1 FROM orders WHERE status = 'ACCEPTED' AND delivery_stage IN ('PICKUP', 'DROPOFF') " +
+                "AND platform = ?)",
+            arrayOf(id.toString(), platform ?: "")
         ) == 1
 
     fun advance(delivery: Delivery): Boolean {

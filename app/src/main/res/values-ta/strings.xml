@@ -26,6 +26,7 @@
     <string name="dropoff">வழங்கும் இடம்</string>
     <string name="confirm_dropoff">விநியோகத்தை உறுதிசெய்</string>
     <string name="active_delivery">நடப்பு விநியோகம்</string>
+    <string name="recent_orders">சமீபத்திய ஆர்டர்கள்</string>
     <string name="picked_up">எடுத்துவிட்டேன்</string>
     <string name="delivered_to">வழங்கப்பட்ட இடம்</string>
     <string name="head_to_pickup">எடுக்கும் இடத்துக்குச் செல்லுங்கள்</string>

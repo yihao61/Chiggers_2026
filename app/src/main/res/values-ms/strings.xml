@@ -26,6 +26,7 @@
     <string name="dropoff">Hantar pesanan</string>
     <string name="confirm_dropoff">Sahkan penghantaran</string>
     <string name="active_delivery">Penghantaran aktif</string>
+    <string name="recent_orders">Pesanan terkini</string>
     <string name="picked_up">Sudah diambil</string>
     <string name="delivered_to">Dihantar ke</string>
     <string name="head_to_pickup">Ke lokasi pengambilan</string>

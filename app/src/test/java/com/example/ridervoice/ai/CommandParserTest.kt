@@ -1,5 +1,6 @@
 package com.example.ridervoice.ai
 
+import com.example.ridervoice.voice.RiderLanguage
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -71,5 +72,47 @@ class CommandParserTest {
             CommandParser.parseAlternatives(listOf("take your time", "take it"), awake = true)
         )
         assertEquals(Command.NONE, CommandParser.parseAlternatives(emptyList(), awake = true))
+    }
+
+    private fun decide(phrase: String) =
+        CommandParser.resolve(listOf(phrase), awake = false, language = RiderLanguage.ENGLISH)
+
+    @Test
+    fun `reads the platform named in a delivery command`() {
+        decide("Rider, Grab delivered").let {
+            assertEquals(Command.DELIVERED, it.command)
+            assertEquals("Grab", it.platform)
+        }
+        decide("Rider, Foodpanda picked up").let {
+            assertEquals(Command.PICKED_UP, it.command)
+            assertEquals("Foodpanda", it.platform)
+        }
+        decide("Rider, Deliveroo confirm delivery").let {
+            assertEquals(Command.CONFIRM_DELIVERY, it.command)
+            assertEquals("Deliveroo", it.platform)
+        }
+    }
+
+    @Test
+    fun `leaves the platform unset when no platform is named`() {
+        decide("Rider, delivered").let {
+            assertEquals(Command.DELIVERED, it.command)
+            assertEquals(null, it.platform)
+        }
+        decide("Rider, picked up").let {
+            assertEquals(Command.PICKED_UP, it.command)
+            assertEquals(null, it.platform)
+        }
+    }
+
+    @Test
+    fun `a platform prefix does not break plain offer commands`() {
+        // "Food panda" is two words; the command still resolves and names the platform.
+        decide("Rider, food panda delivered").let {
+            assertEquals(Command.DELIVERED, it.command)
+            assertEquals("Foodpanda", it.platform)
+        }
+        // A platform word with no following command falls back to the plain reading.
+        assertEquals(Command.ACCEPT, decide("Rider, accept").command)
     }
 }

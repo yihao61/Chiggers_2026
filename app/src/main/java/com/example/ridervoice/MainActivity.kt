@@ -78,7 +78,7 @@ class MainActivity : ComponentActivity() {
     private var offersPaused = false
     private var requestingMicrophone = false
     private var offer: Offer? = null
-    private var delivery: Delivery? = null
+    private var deliveries: List<Delivery> = emptyList()
     private var confirmationFor: Long? = null
     private var awakeUntil = 0L
     private var classification: Job? = null
@@ -125,11 +125,11 @@ class MainActivity : ComponentActivity() {
         val savedApps = preferences.getString("apps", null)?.split(',').orEmpty()
         deliveryApps = DeliveryApp.entries.filter { it.name in savedApps }.toSet().ifEmpty { deliveryApps }
         db = OrderDb(this)
-        delivery = db.activeDelivery()
+        deliveries = db.activeDeliveries()
         onShift = savedInstanceState?.getBoolean("shift") == true
         offersPaused = savedInstanceState?.getBoolean("offers_paused") == true
         requestingMicrophone = savedInstanceState?.getBoolean("requesting_microphone") == true
-        if (onShift && delivery == null) {
+        if (onShift) {
             val id = savedInstanceState?.getLong("offer_id") ?: 0
             val deadline = savedInstanceState?.getLong("offer_deadline")?.takeIf { it > 0 }
             val platform = savedInstanceState?.getString("offer_platform")
@@ -179,7 +179,7 @@ class MainActivity : ComponentActivity() {
     private fun render() {
         screen.render(RiderViewState(
             onShift, offersPaused, language, travelMode, db.summary(), offer?.order,
-            delivery, confirmationFor != null, message, strictness, deliveryApps
+            deliveries, confirmationFor, message, strictness, deliveryApps
         ))
         if (offer?.deadline != null) {
             screen.showTimeLeft((checkNotNull(offer?.deadline) - elapsedRealtime()).coerceAtLeast(0), DECISION_MS)
@@ -216,13 +216,15 @@ class MainActivity : ComponentActivity() {
         if (onShift) return
         onShift = true
         offersPaused = false
-        delivery = db.activeDelivery()
+        deliveries = db.activeDeliveries()
         clearInteraction()
         message = null
         render()
         if (foreground) {
             keepScreenAwake()
-            say(delivery?.let(::spokenDestination) ?: speech.started) { readyForWork(500) }
+            // Resume announces a single saved delivery; with several, just start the shift.
+            val resume = deliveries.singleOrNull()?.let(::spokenDestination)
+            say(resume ?: speech.started) { readyForWork(500) }
         }
     }
 
@@ -251,15 +253,26 @@ class MainActivity : ComponentActivity() {
     private fun readyForWork(delay: Long = NEXT_ORDER_MS) {
         if (!foreground || !onShift) return
         listen()
-        if (offer == null && delivery == null && !offersPaused) {
+        // Offers keep coming while at least one platform is free to take a new delivery.
+        if (offer == null && confirmationFor == null && !offersPaused && hasFreePlatform()) {
             handler.removeCallbacks(nextOffer)
             handler.postDelayed(nextOffer, delay)
         }
     }
 
+    /** True when at least one selected platform has no active delivery. */
+    private fun hasFreePlatform(): Boolean {
+        val busy = deliveries.map { it.order.platform }.toSet()
+        return DeliveryApp.entries.any { it in deliveryApps && it.label !in busy }
+    }
+
     private fun showNextOffer() {
-        if (!foreground || !onShift || offer != null || delivery != null || offersPaused) return
-        val order = db.nextPending() ?: return
+        if (!foreground || !onShift || offer != null || confirmationFor != null || offersPaused) return
+        val busy = deliveries.map { it.order.platform }.toSet()
+        // Pull a few random pending orders and pick the first whose assigned platform is free,
+        // so a platform already on a delivery is skipped until that delivery is completed.
+        val order = db.somePending(DeliveryApp.entries.size + 4)
+            .firstOrNull { appFor(it).label !in busy } ?: return
         clearInteraction()
         val current = Offer(order.copy(platform = appFor(order).label))
         offer = current
@@ -292,10 +305,11 @@ class MainActivity : ComponentActivity() {
             db.acceptForDelivery(current.order.id, current.order.platform)
         } else db.finish(current.order.id, outcome, current.order.platform)
 
+        val acceptedPlatform = current.order.platform
         offer = null
         handler.removeCallbacks(tick)
         clearInteraction()
-        delivery = db.activeDelivery()
+        deliveries = db.activeDeliveries()
         if (!decided) {
             message = string(R.string.order_unavailable)
             render()
@@ -305,7 +319,8 @@ class MainActivity : ComponentActivity() {
         val prompt = when (outcome) {
             OrderStatus.ACCEPTED -> {
                 message = string(R.string.order_accepted)
-                language.accepted + " " + checkNotNull(delivery).let(::spokenDestination)
+                val accepted = deliveries.firstOrNull { it.order.platform == acceptedPlatform }
+                language.accepted + (accepted?.let { " " + spokenDestination(it) } ?: "")
             }
             OrderStatus.REJECTED -> {
                 message = string(R.string.order_rejected)
@@ -324,53 +339,75 @@ class MainActivity : ComponentActivity() {
     private fun spokenDestination(current: Delivery): String =
         language.destinationSpeech(current.stage == DeliveryStage.PICKUP, current.destination)
 
-    private fun advanceFromTap() {
-        val current = delivery ?: return
-        if (current.stage == DeliveryStage.PICKUP) pickUp()
-        else requestDropoffConfirmation()
+    /** The delivery currently waiting on dropoff confirmation, if any. */
+    private fun confirming(): Delivery? =
+        confirmationFor?.let { id -> deliveries.firstOrNull { it.order.id == id } }
+
+    /**
+     * Resolves which delivery a voice command refers to. A named platform targets that platform's
+     * delivery; without a platform it only resolves when there is exactly one delivery (at the
+     * wanted stage), so the app never guesses between several. Returns null and speaks a hint
+     * when it can't tell which one.
+     */
+    private fun resolveDelivery(platform: String?, stage: DeliveryStage?): Delivery? {
+        val candidates = deliveries.filter { stage == null || it.stage == stage }
+        if (platform != null) {
+            val match = deliveries.firstOrNull { it.order.platform == platform }
+            if (match == null || (stage != null && match.stage != stage)) {
+                say(speech.noPlatformDelivery)
+                return null
+            }
+            return match
+        }
+        return when {
+            candidates.size == 1 -> candidates.single()
+            candidates.isEmpty() -> { say(speech.unavailable); null }
+            else -> { say(speech.whichPlatform); null }
+        }
     }
 
-    private fun pickUp() {
-        val current = delivery
-        if (current?.stage != DeliveryStage.PICKUP) {
+    private fun advanceFromTap(target: Delivery) {
+        if (target.stage == DeliveryStage.PICKUP) pickUp(target) else requestDropoffConfirmation(target)
+    }
+
+    private fun pickUp(target: Delivery) {
+        if (target.stage != DeliveryStage.PICKUP) {
             say(speech.unavailable)
             return
         }
-        updateDelivery(current, string(R.string.pickup_recorded), speech.pickedUp + " " + language.destinationSpeech(false, current.order.dropoff))
+        updateDelivery(target, string(R.string.pickup_recorded), speech.pickedUp + " " + language.destinationSpeech(false, target.order.dropoff))
     }
 
     private fun updateDelivery(current: Delivery, written: String, spoken: String) {
         val changed = db.advance(current)
-        delivery = db.activeDelivery()
+        deliveries = db.activeDeliveries()
         clearInteraction()
         message = if (changed) written else string(R.string.delivery_changed)
         render()
         say(if (changed) spoken else speech.unavailable) { readyForWork() }
     }
 
-    private fun requestDropoffConfirmation() {
-        val current = delivery
-        if (current?.stage != DeliveryStage.DROPOFF) {
+    private fun requestDropoffConfirmation(target: Delivery) {
+        if (target.stage != DeliveryStage.DROPOFF) {
             say(speech.unavailable)
             return
         }
-        confirmationFor = current.order.id
+        confirmationFor = target.order.id
         awakeUntil = 0
         message = null
         render()
         say(speech.confirmDropoff) {
-            if (confirmationFor == current.order.id) stayAwake(CONFIRM_MS)
+            if (confirmationFor == target.order.id) stayAwake(CONFIRM_MS)
             listen()
         }
     }
 
-    private fun confirmDropoff() {
-        val current = delivery
-        if (current == null || confirmationFor != current.order.id || current.stage != DeliveryStage.DROPOFF) {
+    private fun confirmDropoff(target: Delivery) {
+        if (confirmationFor != target.order.id || target.stage != DeliveryStage.DROPOFF) {
             say(speech.unavailable)
             return
         }
-        updateDelivery(current, string(R.string.delivery_completed), speech.delivered)
+        updateDelivery(target, string(R.string.delivery_completed), speech.delivered)
     }
 
     private fun cancelDropoff() {
@@ -384,14 +421,13 @@ class MainActivity : ComponentActivity() {
         say(speech.cancelled)
     }
 
-    private fun directions() {
-        val current = delivery
-        if (current == null || confirmationFor != null) {
+    private fun directions(current: Delivery) {
+        if (confirmationFor != null && confirmationFor != current.order.id) {
             say(speech.unavailable)
             return
         }
         say(spokenDestination(current)) {
-            if (delivery == current) {
+            if (current in deliveries) {
                 val address = Uri.encode(current.destination + ", Singapore")
                 val route = Uri.parse("https://www.google.com/maps/dir/")
                     .buildUpon()
@@ -491,7 +527,7 @@ class MainActivity : ComponentActivity() {
             .setPositiveButton(string(R.string.reset)) { _, _ ->
                 if (!onShift) {
                     db.reset()
-                    delivery = null
+                    deliveries = emptyList()
                     stopShift(string(R.string.sample_data_reset), speak = false)
                 }
             }
@@ -535,22 +571,22 @@ class MainActivity : ComponentActivity() {
             current != null && candidate != null -> classify(current, candidate)
             freeText != null && assistant != null ->
                 askAssistant(freeText, addressed = result.command == Command.UNCLEAR)
-            else -> act(result.command)
+            else -> act(result.command, result.platform)
         }
     }
 
     private fun situation(): RideSituation = when {
         offer != null -> RideSituation.OFFER
         confirmationFor != null -> RideSituation.CONFIRMING
-        delivery?.stage == DeliveryStage.PICKUP -> RideSituation.PICKUP
-        delivery?.stage == DeliveryStage.DROPOFF -> RideSituation.DROPOFF
+        deliveries.any { it.stage == DeliveryStage.PICKUP } -> RideSituation.PICKUP
+        deliveries.any { it.stage == DeliveryStage.DROPOFF } -> RideSituation.DROPOFF
         else -> RideSituation.WAITING
     }
 
     private fun askAssistant(text: String, addressed: Boolean) {
         val helper = assistant ?: return
         val askedOffer = offer
-        val askedDelivery = delivery
+        val askedDeliveries = deliveries
         val askedConfirmation = confirmationFor
         val askedSituation = situation()
         voice.stopListening()
@@ -563,7 +599,7 @@ class MainActivity : ComponentActivity() {
             message = null
             render()
             // Ignore a late answer if the order changed or ran out of time while the AI was thinking.
-            val current = offer === askedOffer && delivery == askedDelivery && confirmationFor == askedConfirmation &&
+            val current = offer === askedOffer && deliveries == askedDeliveries && confirmationFor == askedConfirmation &&
                     askedOffer?.deadline?.let { elapsedRealtime() >= it } != true
             if (current && (addressed || answer != Command.UNCLEAR)) act(answer) else listen()
         }
@@ -598,21 +634,22 @@ class MainActivity : ComponentActivity() {
     private fun help(): String = when {
         confirmationFor != null -> speech.confirmDropoff
         offer != null -> speech.offerHelp
-        delivery?.stage == DeliveryStage.PICKUP -> speech.pickupHelp
-        delivery?.stage == DeliveryStage.DROPOFF -> speech.dropoffHelp
+        deliveries.any { it.stage == DeliveryStage.PICKUP } -> speech.pickupHelp
+        deliveries.any { it.stage == DeliveryStage.DROPOFF } -> speech.dropoffHelp
         else -> speech.waitingHelp
     }
 
     private fun reportStatus() {
         val summary = language.deliverySummarySpeech(db.summary().deliveredToday)
-        say(delivery?.let { "${spokenDestination(it)} $summary" } ?: summary)
+        val active = deliveries.joinToString(" ") { spokenDestination(it) }
+        say(if (active.isNotEmpty()) "$active $summary" else summary)
     }
 
-    private fun act(command: Command) {
+    private fun act(command: Command, platform: String? = null) {
         when (command) {
             Command.ACCEPT -> when {
                 offer != null -> decide(OrderStatus.ACCEPTED)
-                confirmationFor != null -> confirmDropoff()
+                confirmationFor != null -> confirming()?.let(::confirmDropoff)
                 else -> say(speech.unavailable)
             }
             Command.REJECT -> when {
@@ -620,16 +657,20 @@ class MainActivity : ComponentActivity() {
                 confirmationFor != null -> cancelDropoff()
                 else -> say(speech.unavailable)
             }
-            Command.REPEAT -> offer?.let(::announce) ?: delivery?.let { say(spokenDestination(it)) } ?: reportStatus()
+            Command.REPEAT -> when {
+                offer != null -> announce(checkNotNull(offer))
+                deliveries.isNotEmpty() -> resolveDelivery(platform, stage = null)?.let { say(spokenDestination(it)) }
+                else -> reportStatus()
+            }
             Command.STATUS -> reportStatus()
             Command.HELP -> say(help())
-            Command.DIRECTIONS -> directions()
+            Command.DIRECTIONS -> resolveDelivery(platform, stage = null)?.let(::directions)
             Command.PAUSE -> setOfferPause(true)
             Command.RESUME -> setOfferPause(false)
             Command.END_SHIFT -> if (offer != null) say(speech.decideFirst) else stopShift(string(R.string.shift_ended), speak = true)
-            Command.PICKED_UP -> pickUp()
-            Command.DELIVERED -> requestDropoffConfirmation()
-            Command.CONFIRM_DELIVERY -> confirmDropoff()
+            Command.PICKED_UP -> resolveDelivery(platform, DeliveryStage.PICKUP)?.let(::pickUp)
+            Command.DELIVERED -> resolveDelivery(platform, DeliveryStage.DROPOFF)?.let(::requestDropoffConfirmation)
+            Command.CONFIRM_DELIVERY -> confirming()?.let(::confirmDropoff) ?: say(speech.unavailable)
             Command.CANCEL -> cancelDropoff()
             Command.WAKE_ONLY -> {
                 stayAwake(WAKE_MS)

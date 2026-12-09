@@ -26,6 +26,7 @@
     <string name="dropoff">Drop-off</string>
     <string name="confirm_dropoff">Confirm drop-off</string>
     <string name="active_delivery">Active delivery</string>
+    <string name="recent_orders">Recent orders</string>
     <string name="picked_up">Picked up</string>
     <string name="delivered_to">Delivered to</string>
     <string name="head_to_pickup">Head to pickup</string>

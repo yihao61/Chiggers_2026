@@ -26,6 +26,7 @@
     <string name="dropoff">送达</string>
     <string name="confirm_dropoff">确认送达</string>
     <string name="active_delivery">正在配送</string>
+    <string name="recent_orders">最近的订单</string>
     <string name="picked_up">已取餐</string>
     <string name="delivered_to">送达地点</string>
     <string name="head_to_pickup">前往取餐点</string>
