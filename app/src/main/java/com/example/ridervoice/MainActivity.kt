@@ -14,13 +14,17 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.lifecycleScope
 import com.example.ridervoice.ai.AiInterpreter
 import com.example.ridervoice.ai.Command
 import com.example.ridervoice.ai.CommandParser
+import com.example.ridervoice.ai.GeminiModel
+import com.example.ridervoice.ai.RideSituation
 import com.example.ridervoice.ai.SentenceCandidate
+import com.example.ridervoice.ai.SpeechAssistant
 import com.example.ridervoice.ai.Strictness
 import com.example.ridervoice.orders.Delivery
 import com.example.ridervoice.orders.DeliveryApp
@@ -44,6 +48,7 @@ import kotlinx.coroutines.launch
 
 const val DECISION_MS = 60_000L
 const val WAKE_MS = 8_000L
+const val CONFIRM_MS = 15_000L
 const val NEXT_ORDER_MS = 4_000L
 
 class MainActivity : ComponentActivity() {
@@ -51,6 +56,10 @@ class MainActivity : ComponentActivity() {
 
     internal lateinit var db: OrderDb
     internal var interpreter = AiInterpreter()
+
+    /** Understands natural sentences. It's null when there is no Gemini key, and set commands still work. */
+    internal var assistant: SpeechAssistant? =
+        BuildConfig.GEMINI_API_KEY.takeIf { it.isNotBlank() }?.let { SpeechAssistant(GeminiModel(it)) }
     internal var elapsedRealtime: () -> Long = SystemClock::elapsedRealtime
 
     private lateinit var screen: RiderScreen
@@ -84,6 +93,7 @@ class MainActivity : ComponentActivity() {
         }
     }
     private val nextOffer = Runnable { showNextOffer() }
+    private val wakeEnded = Runnable { showVoiceStatus() }
     private val tick = object : Runnable {
         override fun run() {
             val deadline = offer?.deadline ?: return
@@ -149,6 +159,11 @@ class MainActivity : ComponentActivity() {
         }
         render()
         showVoiceStatus()
+        // Test builds only: shows at launch whether the Gemini key made it into the app.
+        if (debuggable) {
+            val ai = if (assistant != null) "Gemini AI is ON" else "Gemini AI is OFF: no key in local.properties"
+            Toast.makeText(this, ai, Toast.LENGTH_LONG).show()
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -171,7 +186,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun showVoiceStatus() = screen.showVoice(voiceStatus, microphoneAllowed())
+    private fun showVoiceStatus() =
+        screen.showVoice(voiceStatus, microphoneAllowed(), awake = elapsedRealtime() < awakeUntil)
+
+    /** Lets the rider answer without saying "Rider" again for a short time, like Siri after it wakes up. */
+    private fun stayAwake(durationMs: Long) {
+        awakeUntil = elapsedRealtime() + durationMs
+        showVoiceStatus()
+        handler.removeCallbacks(wakeEnded)
+        handler.postDelayed(wakeEnded, durationMs + 50)
+    }
 
     private fun microphoneAllowed(): Boolean =
         checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -335,7 +359,7 @@ class MainActivity : ComponentActivity() {
         message = null
         render()
         say(speech.confirmDropoff) {
-            if (confirmationFor == current.order.id) awakeUntil = elapsedRealtime() + WAKE_MS
+            if (confirmationFor == current.order.id) stayAwake(CONFIRM_MS)
             listen()
         }
     }
@@ -506,7 +530,45 @@ class MainActivity : ComponentActivity() {
         }
         val result = CommandParser.resolve(options, now < awakeUntil, language, strictness)
         val candidate = result.sentence
-        if (current != null && candidate != null) classify(current, candidate) else act(result.command)
+        val freeText = result.freeText
+        when {
+            current != null && candidate != null -> classify(current, candidate)
+            freeText != null && assistant != null ->
+                askAssistant(freeText, addressed = result.command == Command.UNCLEAR)
+            else -> act(result.command)
+        }
+    }
+
+    private fun situation(): RideSituation = when {
+        offer != null -> RideSituation.OFFER
+        confirmationFor != null -> RideSituation.CONFIRMING
+        delivery?.stage == DeliveryStage.PICKUP -> RideSituation.PICKUP
+        delivery?.stage == DeliveryStage.DROPOFF -> RideSituation.DROPOFF
+        else -> RideSituation.WAITING
+    }
+
+    private fun askAssistant(text: String, addressed: Boolean) {
+        val helper = assistant ?: return
+        val askedOffer = offer
+        val askedDelivery = delivery
+        val askedConfirmation = confirmationFor
+        val askedSituation = situation()
+        voice.stopListening()
+        message = string(R.string.checking_command)
+        render()
+        val request = lifecycleScope.launch(start = CoroutineStart.LAZY) {
+            val answer = helper.interpret(text, language, askedSituation)
+            if (classification !== coroutineContext[Job]) return@launch
+            classification = null
+            message = null
+            render()
+            // Ignore a late answer if the order changed or ran out of time while the AI was thinking.
+            val current = offer === askedOffer && delivery == askedDelivery && confirmationFor == askedConfirmation &&
+                    askedOffer?.deadline?.let { elapsedRealtime() >= it } != true
+            if (current && (addressed || answer != Command.UNCLEAR)) act(answer) else listen()
+        }
+        classification = request
+        request.start()
     }
 
     private fun classify(current: Offer, candidate: SentenceCandidate) {
@@ -529,6 +591,7 @@ class MainActivity : ComponentActivity() {
     private fun cancelClassification() {
         val request = classification
         classification = null
+        if (request != null) message = null
         request?.cancel()
     }
 
@@ -547,8 +610,16 @@ class MainActivity : ComponentActivity() {
 
     private fun act(command: Command) {
         when (command) {
-            Command.ACCEPT -> if (offer != null) decide(OrderStatus.ACCEPTED) else say(speech.unavailable)
-            Command.REJECT -> if (offer != null) decide(OrderStatus.REJECTED) else say(speech.unavailable)
+            Command.ACCEPT -> when {
+                offer != null -> decide(OrderStatus.ACCEPTED)
+                confirmationFor != null -> confirmDropoff()
+                else -> say(speech.unavailable)
+            }
+            Command.REJECT -> when {
+                offer != null -> decide(OrderStatus.REJECTED)
+                confirmationFor != null -> cancelDropoff()
+                else -> say(speech.unavailable)
+            }
             Command.REPEAT -> offer?.let(::announce) ?: delivery?.let { say(spokenDestination(it)) } ?: reportStatus()
             Command.STATUS -> reportStatus()
             Command.HELP -> say(help())
@@ -561,11 +632,14 @@ class MainActivity : ComponentActivity() {
             Command.CONFIRM_DELIVERY -> confirmDropoff()
             Command.CANCEL -> cancelDropoff()
             Command.WAKE_ONLY -> {
-                awakeUntil = elapsedRealtime() + WAKE_MS
+                stayAwake(WAKE_MS)
                 voice.beep()
                 listen()
             }
-            Command.UNCLEAR -> if (offer != null) say(language.clarification) else say(help())
+            Command.UNCLEAR -> say(if (offer != null) language.clarification else help()) {
+                stayAwake(if (confirmationFor != null) CONFIRM_MS else WAKE_MS)
+                listen()
+            }
             Command.NONE -> listen()
         }
     }

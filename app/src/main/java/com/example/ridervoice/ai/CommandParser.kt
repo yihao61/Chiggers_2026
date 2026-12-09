@@ -12,7 +12,13 @@ enum class Command {
 
 data class SentenceCandidate(val text: String, val language: RiderLanguage, val intent: Command)
 
-data class SpeechDecision(val command: Command, val sentence: SentenceCandidate? = null)
+/**
+ * freeText holds what the rider said after the wake word when no local phrase matched it.
+ * Speech that wasn't addressed to the app never gets a freeText, so it never reaches the AI.
+ */
+data class SpeechDecision(
+    val command: Command, val sentence: SentenceCandidate? = null, val freeText: String? = null
+)
 
 object CommandParser {
     private data class Phrases(
@@ -30,11 +36,20 @@ object CommandParser {
             listOf("rider"), listOf("hey", "ok", "okay"),
             setOf(
                 "accept", "accept it", "accept the order", "yes", "take it", "take the order",
-                "i'll accept", "i'll accept the order", "i will accept", "i will accept the order"
+                "i'll accept", "i'll accept the order", "i will accept", "i will accept the order",
+                "accept order", "accept this order", "accept this one", "take this order", "take this one",
+                "i'll take it", "i will take it"
             ),
-            setOf("reject", "reject it", "reject the order", "skip", "decline", "no", "don't accept", "dont accept"),
-            setOf("repeat", "repeat it", "repeat the order", "again", "say again"),
-            listOf("um", "uh", "well"),
+            setOf(
+                "reject", "reject it", "reject the order", "skip", "decline", "no", "don't accept", "dont accept",
+                "reject order", "reject this order", "reject this one", "skip it", "skip this order", "skip this one",
+                "next", "next one", "pass", "don't want", "dont want", "too far", "this one too far"
+            ),
+            setOf(
+                "repeat", "repeat it", "repeat the order", "again", "say again",
+                "repeat order", "repeat that", "say that again", "say it again", "can you repeat", "can you repeat that"
+            ),
+            listOf("um", "uh", "well", "ok", "okay", "yeah", "yep", "yup", "yap", "alright"),
             mapOf(
                 "i'd like to accept this order" to Command.ACCEPT,
                 "i want to take this order" to Command.ACCEPT,
@@ -86,15 +101,42 @@ object CommandParser {
     )
 
     private val englishWakeAliases = listOf("ryder", "writer", "raider", "rhida", "rida")
-    private val operations = mapOf(
-        RiderLanguage.ENGLISH to mapOf(
-            "status" to Command.STATUS, "help" to Command.HELP,
-            "directions" to Command.DIRECTIONS, "open maps" to Command.DIRECTIONS,
-            "pause offers" to Command.PAUSE, "resume" to Command.RESUME, "resume offers" to Command.RESUME,
-            "end shift" to Command.END_SHIFT, "picked up" to Command.PICKED_UP,
-            "order picked up" to Command.PICKED_UP, "delivered" to Command.DELIVERED,
-            "confirm delivery" to Command.CONFIRM_DELIVERY, "cancel" to Command.CANCEL
+
+    // Add more ways to say each command here. A phrase must match the whole command after "Rider".
+    private val englishOperations = mapOf(
+        Command.STATUS to listOf("status"),
+        Command.HELP to listOf("help"),
+        Command.DIRECTIONS to listOf(
+            "directions", "direction", "open maps", "open map", "open the map", "map", "maps", "show map",
+            "show me the map", "navigate", "navigation", "start navigation", "where do i go", "where am i going",
+            "give me directions", "give me the directions", "get directions", "show directions", "show me directions",
+            "show me the directions", "show me the way", "take me there", "how do i get there", "open google maps"
         ),
+        Command.PAUSE to listOf("pause offers", "pause", "pause orders"),
+        Command.RESUME to listOf("resume", "resume offers", "resume orders"),
+        Command.END_SHIFT to listOf("end shift", "end my shift"),
+        Command.PICKED_UP to listOf(
+            "picked up", "order picked up", "pick up", "pickup", "picked it up", "i picked it up", "i've picked it up",
+            "picked up the order", "i picked up the order", "i've picked up the order", "picked up the food",
+            "order has been picked up", "the order has been picked up", "order is picked up", "food picked up",
+            "collected", "order collected", "food collected", "i've collected it", "got the order", "got the food",
+            "i got the order", "i got the food", "i've got the order", "i've got the food"
+        ),
+        Command.DELIVERED to listOf(
+            "delivered", "deliver", "delivers", "delivery", "delivered it", "i delivered it", "i've delivered it",
+            "order delivered", "food delivered", "delivered the order", "i've delivered the order",
+            "order has been delivered", "the order has been delivered", "order is delivered",
+            "delivery done", "delivery complete", "delivery completed",
+            "dropped off", "drop off", "dropped it off", "i dropped it off", "i've dropped it off", "order dropped off"
+        ),
+        Command.CONFIRM_DELIVERY to listOf("confirm delivery", "confirm", "confirmed", "yes confirm"),
+        Command.CANCEL to listOf("cancel")
+    ).flatMap { (command, phrases) -> phrases.map { it to command } }.toMap()
+
+    private val englishEndings = listOf(" already", " liao", " lah", " la", " leh", " thanks", " thank you")
+
+    private val operations = mapOf(
+        RiderLanguage.ENGLISH to englishOperations,
         RiderLanguage.MANDARIN to mapOf(
             "查看状态" to Command.STATUS, "查看狀態" to Command.STATUS, "帮助" to Command.HELP,
             "幫助" to Command.HELP, "导航" to Command.DIRECTIONS, "導航" to Command.DIRECTIONS,
@@ -126,6 +168,19 @@ object CommandParser {
     private val ignored = SpeechDecision(Command.NONE)
     private val unclear = SpeechDecision(Command.UNCLEAR)
 
+    private val negativeWords = setOf(
+        "no", "not", "never", "cannot", "dont", "cant", "wont", "didnt", "havent", "wait", "stop", "actually",
+        "jangan", "tak", "tidak", "bukan", "belum", "tunggu",
+        "vendam", "illai", "வேண்டாம்", "வேணாம்", "இல்லை", "இன்னும்"
+    )
+
+    /** True if the sentence might be saying no, not yet or wait. */
+    fun soundsNegative(text: String): Boolean {
+        val lower = text.lowercase(Locale.ROOT).replace('’', '\'')
+        return lower.any { it in "不别別没沒未等" } ||
+                words.findAll(lower).any { it.value in negativeWords || it.value.endsWith("n't") }
+    }
+
     fun parse(
         text: String, awake: Boolean, language: RiderLanguage = RiderLanguage.ENGLISH,
         strictness: Strictness = Strictness.NORMAL
@@ -138,10 +193,19 @@ object CommandParser {
         options: List<String>, awake: Boolean, language: RiderLanguage, strictness: Strictness = Strictness.NORMAL
     ): SpeechDecision {
         val primary = interpret(options.firstOrNull().orEmpty(), awake, language, strictness)
-        if (primary == ignored) return ignored
+        if (primary.command == Command.NONE || primary.command == Command.WAKE_ONLY) return primary
+        if (primary.command == Command.UNCLEAR && primary.sentence == null) return primary
         val disagree = options.drop(1).any {
             val alternative = interpret(it, awake, language, strictness)
-            alternative.command != primary.command || alternative.sentence?.intent != primary.sentence?.intent
+            when {
+                strictness == Strictness.STRICT ->
+                    alternative.command != primary.command || alternative.sentence?.intent != primary.sentence?.intent
+                // The phone's other guesses often mishear "Rider". Those guesses say nothing about the command.
+                alternative.command == Command.NONE || alternative.command == Command.WAKE_ONLY -> false
+                primary.sentence != null -> alternative.sentence?.intent != primary.sentence.intent
+                alternative.command == Command.UNCLEAR -> alternative.sentence != null || soundsNegative(it)
+                else -> alternative.command != primary.command
+            }
         }
         return if (disagree) unclear else primary
     }
@@ -165,28 +229,37 @@ object CommandParser {
         val body = afterWake ?: utterance
         if (body.isEmpty()) return SpeechDecision(Command.WAKE_ONLY)
 
-        val command = when (language) {
+        val polite = when (language) {
             RiderLanguage.ENGLISH -> body.removePrefix("please ").removeSuffix(" please")
             RiderLanguage.MANDARIN -> body.removePrefix("请").removePrefix("請")
             RiderLanguage.MALAY -> body.removePrefix("sila ").removePrefix("tolong ")
             RiderLanguage.TAMIL -> body.removePrefix("தயவுசெய்து ")
         }
-        operations.getValue(language)[command]?.let { return SpeechDecision(it) }
-        if (english && allowAliases && command == "except") return SpeechDecision(Command.ACCEPT)
-        return when (command) {
-            in phrases.accept -> SpeechDecision(Command.ACCEPT)
-            in phrases.reject -> SpeechDecision(Command.REJECT)
-            in phrases.repeat -> SpeechDecision(Command.REPEAT)
-            else -> {
-                val sentence = removePrefix(body, phrases.fillers, separator) ?: body
-                val intent = if (strictness == Strictness.STRICT) null else phrases.indirect[sentence]
-                when {
-                    intent != null -> SpeechDecision(Command.UNCLEAR, SentenceCandidate(body, language, intent))
-                    afterWake != null -> unclear
-                    else -> ignored
-                }
-            }
+        matchCommand(polite, phrases, language, allowAliases)?.let { return SpeechDecision(it) }
+        if (strictness == Strictness.STRICT) return if (afterWake != null) unclear else ignored
+
+        // "Yap, order picked up already" means the same as "order picked up".
+        var casual = removePrefix(polite, phrases.fillers, separator)?.ifEmpty { null } ?: polite
+        if (english) englishEndings.firstOrNull { casual.endsWith(it) }?.let { casual = casual.removeSuffix(it) }
+        if (casual != polite) matchCommand(casual, phrases, language, allowAliases)?.let { return SpeechDecision(it) }
+
+        val sentence = removePrefix(body, phrases.fillers, separator) ?: body
+        val intent = phrases.indirect[sentence]
+        return when {
+            intent != null -> SpeechDecision(Command.UNCLEAR, SentenceCandidate(body, language, intent))
+            afterWake != null -> SpeechDecision(Command.UNCLEAR, freeText = body)
+            else -> SpeechDecision(Command.NONE, freeText = body)
         }
+    }
+
+    private fun matchCommand(
+        text: String, phrases: Phrases, language: RiderLanguage, allowAliases: Boolean
+    ): Command? = operations.getValue(language)[text] ?: when {
+        language == RiderLanguage.ENGLISH && allowAliases && text == "except" -> Command.ACCEPT
+        text in phrases.accept -> Command.ACCEPT
+        text in phrases.reject -> Command.REJECT
+        text in phrases.repeat -> Command.REPEAT
+        else -> null
     }
 
     // Relax only the wake word. Every decision still requires a full command match.

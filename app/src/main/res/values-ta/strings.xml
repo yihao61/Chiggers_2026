@@ -109,4 +109,5 @@
     <string name="voice_strict">துல்லியம்</string>
     <string name="voice_normal">இயல்பு</string>
     <string name="voice_relaxed">தளர்வு</string>
+    <string name="waiting_for_wake">பேச “ஓட்டுநர்” என்று சொல்லுங்கள்</string>
 </resources>

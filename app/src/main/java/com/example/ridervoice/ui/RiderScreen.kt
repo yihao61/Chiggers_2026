@@ -157,6 +157,7 @@ internal class RiderScreen(
     private var localized = activity.withRiderLanguage(RiderLanguage.ENGLISH)
     private var tab = Tab.RIDE
     private var micAllowed = false
+    private var awake = false
     private var voice = VoiceStatus(null, null, null)
     private var voiceTitle: TextView? = null
     private var voiceDetail: TextView? = null
@@ -197,15 +198,16 @@ internal class RiderScreen(
         state = next
         if (previous?.offer?.id != next.offer?.id) timeMs = null
         val changedWork = previous?.offer?.id != next.offer?.id ||
-            previous?.delivery?.order?.id != next.delivery?.order?.id ||
-            previous?.delivery?.stage != next.delivery?.stage || previous?.shiftOn != next.shiftOn
+                previous?.delivery?.order?.id != next.delivery?.order?.id ||
+                previous?.delivery?.stage != next.delivery?.stage || previous?.shiftOn != next.shiftOn
         if (changedWork) tab = Tab.RIDE
         draw()
         if (changedWork) scroll.scrollTo(0, 0)
     }
 
-    fun showVoice(status: VoiceStatus, microphoneAllowed: Boolean) {
+    fun showVoice(status: VoiceStatus, microphoneAllowed: Boolean, awake: Boolean) {
         voice = status
+        this.awake = awake
         micAllowed = microphoneAllowed
         refreshVoice()
     }
@@ -548,7 +550,7 @@ internal class RiderScreen(
             !screen.shiftOn -> string(R.string.voice_standby)
             voice.speaking -> string(R.string.reading_aloud)
             voice.recognitionBlocked -> string(R.string.voice_unavailable)
-            voice.listening -> string(R.string.listening)
+            voice.listening -> string(if (awake) R.string.listening else R.string.waiting_for_wake)
             else -> string(R.string.voice_ready)
         }
         val detail = when {
