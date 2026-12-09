@@ -362,11 +362,13 @@ class MainActivity : ComponentActivity() {
         val candidates = deliveries.filter { stage == null || it.stage == stage }
         if (platform != null) {
             val match = deliveries.firstOrNull { it.order.platform == platform }
-            if (match == null || (stage != null && match.stage != stage)) {
-                say(speech.noPlatformDelivery)
-                return null
-            }
-            return match
+            if (match != null && (stage == null || match.stage == stage)) return match
+            // The named platform has no matching delivery. If there's still exactly one delivery
+            // at the wanted stage, the intent is unambiguous, so act on it rather than refuse
+            // (the brand word is easily misheard). Otherwise say the platform has no delivery.
+            if (candidates.size == 1) return candidates.single()
+            say(speech.noPlatformDelivery)
+            return null
         }
         return when {
             candidates.size == 1 -> candidates.single()

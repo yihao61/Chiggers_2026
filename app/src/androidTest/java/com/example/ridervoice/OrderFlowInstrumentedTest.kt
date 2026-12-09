@@ -137,6 +137,19 @@ class OrderFlowInstrumentedTest {
     }
 
     @Test
+    fun aPlatformNamedVoiceCommandAdvancesThatPlatformsDelivery() = withOrder { activity, _, db ->
+        heard(activity, "Rider, accept")
+        awaitText(activity, "Order accepted.")
+        val delivery = db.activeDeliveries().single()
+        assertEquals(DeliveryStage.PICKUP, delivery.stage)
+
+        // Say the delivery's own platform: "Rider, <platform> picked up".
+        heard(activity, "Rider, ${delivery.order.platform} picked up")
+        awaitText(activity, "Pickup recorded.")
+        assertEquals(DeliveryStage.DROPOFF, db.activeDeliveries().single().stage)
+    }
+
+    @Test
     fun settingsKeepOneAppAndPersistItsBrandWithTheOffer() = withOrder(
         beforeShift = { activity ->
             tapDescription(activity, "Settings")
