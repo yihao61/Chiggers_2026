@@ -164,6 +164,6 @@ class OrderDbInstrumentedTest {
     }
 
     private companion object {
-        const val SEED_ORDERS = 40
+        const val SEED_ORDERS = 45
     }
 }

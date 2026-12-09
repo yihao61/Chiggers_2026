@@ -29,7 +29,7 @@ import java.util.concurrent.atomic.AtomicLong
 class OrderFlowInstrumentedTest {
     private companion object {
         // Number of demo orders seeded into a fresh database (see OrderDb.seed).
-        const val SEED_ORDERS = 40
+        const val SEED_ORDERS = 45
     }
 
     @Test

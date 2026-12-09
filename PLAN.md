@@ -92,3 +92,5 @@ parser and activity-flow regression checks.
 - The emulator used zh-CN and ms-MY playback voices. Its recognition service reported both languages unavailable, so spoken-command recognition for those languages remains part of the phone pass.
 - The sentence-classifier checks use the local placeholder and synthetic responses. Live Firebase and Gemini setup is deferred.
 - The physical-phone pass and fluent Mandarin, Malay, and Tamil review are deferred. Check the built-in mic and speaker, headset, quiet and noisy conditions, recognition during language changes, and whether playback leaves orders pending. [Demo verification](#demo-verification)
+
+- [x] Codex: three-platform Smart Routing and README. Debug builds and JVM tests passed. Device verification remains pending.

@@ -40,7 +40,10 @@ data class Order(
     val pickup: String,
     val dropoff: String,
     val feeCents: Int,
-    val distanceM: Int
+    val distanceM: Int,
+    val deliverByMillis: Long? = null,
+    val readyAtMillis: Long? = null,
+    val pickupByMillis: Long? = null
 ) {
     val fee: String get() = formatCents(feeCents.toLong())
     val km: String get() = String.format(Locale.US, "%.1f km", distanceM / 1000.0)
@@ -84,7 +87,7 @@ data class RiderStats(
 }
 
 class OrderDb(context: Context, databaseName: String = "orders.db") :
-    SQLiteOpenHelper(context, databaseName, null, 4) {
+    SQLiteOpenHelper(context, databaseName, null, 5) {
 
     private val orderColumns = "id, platform, restaurant, pickup, dropoff, fee_cents, distance_m"
 
@@ -92,7 +95,7 @@ class OrderDb(context: Context, databaseName: String = "orders.db") :
         db.execSQL(
             "CREATE TABLE orders (id INTEGER PRIMARY KEY AUTOINCREMENT, platform TEXT, restaurant TEXT, " +
                 "pickup TEXT, dropoff TEXT, fee_cents INTEGER, distance_m INTEGER, status TEXT, " +
-                "delivery_stage TEXT, picked_up_at INTEGER, delivered_at INTEGER)"
+                "delivery_stage TEXT, picked_up_at INTEGER, delivered_at INTEGER, deliver_by INTEGER, ready_at INTEGER)"
         )
         installDeliveryIndex(db)
         seed(db)
@@ -119,6 +122,11 @@ class OrderDb(context: Context, databaseName: String = "orders.db") :
             // Record when each order is picked up, so delivery time (pickup -> delivered) is known.
             db.execSQL("ALTER TABLE orders ADD COLUMN picked_up_at INTEGER")
             version = 4
+        }
+        if (version == 4) {
+            db.execSQL("ALTER TABLE orders ADD COLUMN deliver_by INTEGER")
+            db.execSQL("ALTER TABLE orders ADD COLUMN ready_at INTEGER")
+            version = 5
         }
         if (version != newVersion) error("Missing orders migration from $oldVersion to $newVersion")
     }
@@ -225,13 +233,17 @@ class OrderDb(context: Context, databaseName: String = "orders.db") :
     /** Every in-progress delivery, at most one per platform, oldest first. */
     fun activeDeliveries(): List<Delivery> =
         readableDatabase.rawQuery(
-            "SELECT $orderColumns, delivery_stage, picked_up_at FROM orders " +
+            "SELECT $orderColumns, delivery_stage, picked_up_at, deliver_by, ready_at FROM orders " +
                 "WHERE status = 'ACCEPTED' AND delivery_stage IN ('PICKUP', 'DROPOFF') ORDER BY id", null
         ).use { c ->
             buildList {
                 while (c.moveToNext()) {
                     val pickedUpAt = if (c.isNull(8)) null else c.getLong(8)
-                    add(Delivery(c.order(), DeliveryStage.valueOf(c.getString(7)), pickedUpAt))
+                    val order = c.order().copy(
+                        deliverByMillis = if (c.isNull(9)) null else c.getLong(9),
+                        readyAtMillis = if (c.isNull(10)) null else c.getLong(10)
+                    )
+                    add(Delivery(order, DeliveryStage.valueOf(c.getString(7)), pickedUpAt))
                 }
             }
         }
@@ -273,11 +285,15 @@ class OrderDb(context: Context, databaseName: String = "orders.db") :
      * The platform that will be shown is passed in (orders are assigned a platform when offered),
      * and the guard matches on that same platform so each platform carries one delivery at a time.
      */
-    fun acceptForDelivery(id: Long, platform: String? = null): Boolean =
+    fun acceptForDelivery(
+        id: Long, platform: String? = null, deliverByMillis: Long? = null, readyAtMillis: Long? = null
+    ): Boolean =
         writableDatabase.update(
             "orders", ContentValues().apply {
                 put("status", OrderStatus.ACCEPTED.name)
                 put("delivery_stage", DeliveryStage.PICKUP.name)
+                if (deliverByMillis != null) put("deliver_by", deliverByMillis)
+                if (readyAtMillis != null) put("ready_at", readyAtMillis)
                 if (platform != null) put("platform", platform)
             },
             "id = ? AND status = 'PENDING' AND NOT EXISTS (" +

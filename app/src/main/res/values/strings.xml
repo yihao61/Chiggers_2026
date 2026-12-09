@@ -125,4 +125,9 @@
     <string name="month_summary">%1$d orders · %2$s</string>
     <string name="delivering_for">Delivering for</string>
     <string name="waiting_for_wake">Say “Rider” to talk</string>
+    <string name="smart_routing">Smart Routing</string>
+    <string name="smart_routing_demo">Simulated travel times</string>
+    <string name="smart_routing_unknown">Deadline unavailable. Timing is provisional.</string>
+    <string name="smart_routing_risk">Deadline at risk: %1$s</string>
+    <string name="smart_routing_keep">Recommendation: keep your current delivery plan.</string>
 </resources>

@@ -52,7 +52,8 @@ internal data class RiderViewState(
     val confirmingId: Long?,
     val message: String?,
     val strictness: Strictness,
-    val deliveryApps: Set<DeliveryApp>
+    val deliveryApps: Set<DeliveryApp>,
+    val smartRoute: String?
 )
 
 internal class RiderScreen(
@@ -385,6 +386,12 @@ internal class RiderScreen(
 
     private fun drawOrders(screen: RiderViewState) {
         content.add(text(string(R.string.orders), 28, ink, true))
+        screen.smartRoute?.let { route ->
+            content.add(card().apply {
+                add(text(string(R.string.smart_routing), 19, ink, true))
+                add(text(route, 15, muted), 8)
+            }, 14)
+        }
         screen.message?.let { content.add(text(it, 15, amber, true), 12) }
 
         // Active deliveries first: each shows its stage and its own action buttons.

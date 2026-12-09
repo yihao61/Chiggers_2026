@@ -9,6 +9,19 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.location.Location
+import android.location.LocationManager
+import androidx.core.location.LocationManagerCompat
+import androidx.core.os.CancellationSignal
+import kotlin.coroutines.resume
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import com.example.ridervoice.orders.RoadEtas
+import com.example.ridervoice.orders.RoutePlan
+import com.example.ridervoice.orders.RouteStop
+import com.example.ridervoice.orders.SmartRouting
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -76,6 +89,17 @@ class MainActivity : ComponentActivity() {
     private var foreground = false
     private var onShift = false
     private var offersPaused = false
+    private var routeRequest: Job? = null
+    private val refreshRoadRoute = Runnable { refreshRoadPlan() }
+    private var roadPlan: RoutePlan? = null
+    private var demoOrigin: String? = null
+    private var pendingDirections: Delivery? = null
+    private var lastSpokenStop: Pair<Long, DeliveryStage>? = null
+    private val locationRequest = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        val current = pendingDirections
+        pendingDirections = null
+        if (current != null && current in deliveries) directions(current, requestPermission = false)
+    }
     private var requestingMicrophone = false
     private var offer: Offer? = null
     private var deliveries: List<Delivery> = emptyList()
@@ -141,7 +165,7 @@ class MainActivity : ComponentActivity() {
             onPauseOffers = { setOfferPause(!offersPaused) },
             onAccept = { decide(OrderStatus.ACCEPTED) },
             onReject = { decide(OrderStatus.REJECTED) },
-            onDirections = ::directions,
+            onDirections = { directions(it) },
             onAdvance = ::advanceFromTap,
             onConfirm = ::confirmDropoff,
             onCancel = ::cancelDropoff,
@@ -180,7 +204,7 @@ class MainActivity : ComponentActivity() {
     private fun render() {
         screen.render(RiderViewState(
             onShift, offersPaused, language, travelMode, db.summary(), offer?.order,
-            deliveries, confirmationFor, message, strictness, deliveryApps
+            deliveries, confirmationFor, message, strictness, deliveryApps, if (onShift) routeText() else null
         ))
         if (offer?.deadline != null) {
             screen.showTimeLeft((checkNotNull(offer?.deadline) - elapsedRealtime()).coerceAtLeast(0), DECISION_MS)
@@ -216,6 +240,8 @@ class MainActivity : ComponentActivity() {
     internal fun startShift() {
         if (onShift) return
         onShift = true
+        demoOrigin = null
+        nextStopPrompt()
         offersPaused = false
         // A shift ends by cancelling any active delivery, so there is never one to resume.
         deliveries = emptyList()
@@ -232,6 +258,8 @@ class MainActivity : ComponentActivity() {
 
     private fun stopShift(message: String, speak: Boolean) {
         onShift = false
+        roadPlan = null
+        lastSpokenStop = null
         offersPaused = false
         requestingMicrophone = false
         offer = null
@@ -259,6 +287,10 @@ class MainActivity : ComponentActivity() {
     private fun readyForWork(delay: Long = NEXT_ORDER_MS) {
         if (!foreground || !onShift) return
         listen()
+        handler.removeCallbacks(refreshRoadRoute)
+        if (BuildConfig.ROUTES_API_KEY.isNotBlank() && locationAllowed() && deliveries.isNotEmpty()) {
+            handler.postDelayed(refreshRoadRoute, 30_000L)
+        }
         // Offers keep coming while at least one platform is free to take a new delivery.
         if (offer == null && confirmationFor == null && !offersPaused && hasFreePlatform()) {
             handler.removeCallbacks(nextOffer)
@@ -299,7 +331,15 @@ class MainActivity : ComponentActivity() {
         if (!foreground || offer !== current) return
         message = if (current.deadline == null) string(R.string.reading_offer) else string(R.string.repeating_offer)
         render()
-        say(current.order.spoken(language)) {
+        val offered = offerDelivery(current.order)
+        val proposed = if (deliveries.isEmpty()) null else demoPlan(deliveries + offered)
+        val keepPlan = deliveries.isNotEmpty() &&
+            (proposed == null || !proposed.deadlinesKnown || proposed.atRiskOrderIds.isNotEmpty())
+        val announcement = listOfNotNull(
+            current.order.spoken(language),
+            string(R.string.smart_routing_keep).takeIf { keepPlan }
+        ).joinToString(" ")
+        say(announcement) {
             if (offer === current) {
                 if (current.deadline == null) {
                     current.deadline = elapsedRealtime() + DECISION_MS
@@ -313,15 +353,23 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun offerDelivery(order: Order): Delivery {
+        val now = System.currentTimeMillis()
+        return Delivery(order.copy(
+            deliverByMillis = now + 35 * 60_000L,
+            readyAtMillis = now + Math.floorMod(order.id, 5L) * 60_000L
+        ), DeliveryStage.PICKUP)
+    }
+
     private fun decide(requested: OrderStatus) {
         val current = offer ?: return
         val expired = current.deadline?.let { elapsedRealtime() >= it } == true
         val outcome = if (expired) OrderStatus.EXPIRED else requested
         val decided = if (outcome == OrderStatus.ACCEPTED) {
-            db.acceptForDelivery(current.order.id, current.order.platform)
+            val candidate = offerDelivery(current.order).order
+            db.acceptForDelivery(candidate.id, candidate.platform, candidate.deliverByMillis, candidate.readyAtMillis)
         } else db.finish(current.order.id, outcome, current.order.platform)
 
-        val acceptedPlatform = current.order.platform
         offer = null
         handler.removeCallbacks(tick)
         clearInteraction()
@@ -335,8 +383,7 @@ class MainActivity : ComponentActivity() {
         val prompt = when (outcome) {
             OrderStatus.ACCEPTED -> {
                 message = string(R.string.order_accepted)
-                val accepted = deliveries.firstOrNull { it.order.platform == acceptedPlatform }
-                language.accepted + (accepted?.let { " " + spokenDestination(it) } ?: "")
+                listOfNotNull(language.accepted, nextStopPrompt()).joinToString(" ")
             }
             OrderStatus.REJECTED -> {
                 message = string(R.string.order_rejected)
@@ -398,11 +445,14 @@ class MainActivity : ComponentActivity() {
 
     private fun updateDelivery(current: Delivery, written: String, spoken: String) {
         val changed = db.advance(current)
+        if (changed) demoOrigin = current.destination
         deliveries = db.activeDeliveries()
         clearInteraction()
         message = if (changed) written else string(R.string.delivery_changed)
         render()
-        say(if (changed) spoken else speech.unavailable) { readyForWork() }
+        val next = if (changed) nextStopPrompt() else null
+        if (changed) render()
+        say(if (changed) listOfNotNull(spoken, next).joinToString(" ") else speech.unavailable) { readyForWork() }
     }
 
     private fun requestDropoffConfirmation(target: Delivery) {
@@ -439,29 +489,162 @@ class MainActivity : ComponentActivity() {
         say(speech.cancelled)
     }
 
-    private fun directions(current: Delivery) {
-        if (confirmationFor != null && confirmationFor != current.order.id) {
-            say(speech.unavailable)
-            return
-        }
-        say(spokenDestination(current)) {
-            if (current in deliveries) {
-                val address = Uri.encode(current.destination + ", Singapore")
-                val route = Uri.parse("https://www.google.com/maps/dir/")
-                    .buildUpon()
-                    .appendQueryParameter("api", "1")
-                    .appendQueryParameter("destination", current.destination + ", Singapore")
-                    .appendQueryParameter("travelmode", travelMode.mapsValue)
-                    .appendQueryParameter("dir_action", "navigate")
-                    .build()
-                val maps = Intent(Intent.ACTION_VIEW, route).setPackage("com.google.android.apps.maps")
-                val otherMaps = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=$address"))
-                if (!openMap(maps) && !openMap(otherMaps)) {
-                    message = string(R.string.maps_not_found)
-                    render()
-                    say(speech.mapsUnavailable)
+    private fun demoPlan(active: List<Delivery>): RoutePlan? {
+        val stops = SmartRouting.stops(active)
+        return SmartRouting.plan(stops, System.currentTimeMillis()) { from, to ->
+            val origin = from?.delivery?.destination ?: demoOrigin
+            when {
+                origin == to.delivery.destination -> 0L
+                from?.isPickup == true && from.delivery.order.id == to.delivery.order.id ->
+                    maxOf(60_000L, to.delivery.order.distanceM * 260L)
+                else -> {
+                    // Reproducible simulator legs. Live road estimates come from Routes API.
+                    val pair = listOf(origin.orEmpty(), to.delivery.destination).sorted().joinToString("|")
+                    (2 + Math.floorMod(pair.hashCode(), 5)) * 60_000L
                 }
             }
+        }
+    }
+
+    private fun routeWarning(plan: RoutePlan): String? {
+        if (plan.atRiskOrderIds.isNotEmpty()) {
+            val platforms = plan.stops.map { it.delivery.order }
+                .filter { it.id in plan.atRiskOrderIds }.map { it.platform }.distinct()
+            return getString(R.string.smart_routing_risk, platforms.joinToString())
+        }
+        return if (plan.deadlinesKnown) null else string(R.string.smart_routing_unknown)
+    }
+
+    private fun routeText(): String? {
+        val plan = roadPlan ?: demoPlan(deliveries) ?: return null
+        return listOfNotNull(
+            if (roadPlan == null) string(R.string.smart_routing_demo) else null,
+            routeWarning(plan),
+            plan.stops.joinToString("\n") {
+                "${it.delivery.order.platform} · ${spokenDestination(it.delivery)}"
+            }
+        ).joinToString("\n")
+    }
+
+    private fun nextStopPrompt(): String? {
+        roadPlan = null
+        val plan = demoPlan(deliveries)
+        val next = plan?.stops?.firstOrNull()?.delivery
+        val stop = next?.let { it.order.id to it.stage }
+        if (stop == lastSpokenStop) return null
+        lastSpokenStop = stop
+        return next?.let {
+            listOfNotNull(routeWarning(checkNotNull(plan)), it.order.platform, spokenDestination(it)).joinToString(". ")
+        }
+    }
+
+    private suspend fun calculateRoadPlan(active: List<Delivery>, mode: TravelMode): RoutePlan? {
+        if (BuildConfig.ROUTES_API_KEY.isBlank() || !locationAllowed()) return null
+        val location = riderLocation() ?: return null
+        return withContext(Dispatchers.IO) {
+            val stops = SmartRouting.stops(active)
+            val legs = try {
+                RoadEtas.fetch(BuildConfig.ROUTES_API_KEY, location, stops, mode)
+            } catch (_: java.io.IOException) {
+                null
+            } catch (_: org.json.JSONException) {
+                null
+            }
+            legs?.let { SmartRouting.plan(stops, System.currentTimeMillis()) { from, to -> it[from to to] } }
+        }
+    }
+
+    private fun refreshRoadPlan() {
+        if (!foreground || !onShift || deliveries.isEmpty()) return
+        handler.postDelayed(refreshRoadRoute, 30_000L)
+        if (routeRequest?.isActive == true || offer != null || confirmationFor != null) return
+        val active = deliveries.toList()
+        val mode = travelMode
+        routeRequest = lifecycleScope.launch {
+            val plan = calculateRoadPlan(active, mode) ?: return@launch
+            if (!foreground || !onShift || deliveries != active || mode != travelMode) return@launch
+            roadPlan = plan
+            render()
+            val first = plan.stops.first().delivery
+            val stop = first.order.id to first.stage
+            if (stop != lastSpokenStop && offer == null && confirmationFor == null && !voiceStatus.speaking) {
+                lastSpokenStop = stop
+                say(listOfNotNull(routeWarning(plan), first.order.platform, spokenDestination(first)).joinToString(". "))
+            }
+        }
+    }
+
+    private fun directions(current: Delivery, requestPermission: Boolean = true) {
+        if (current !in deliveries || confirmationFor != null || offer?.let { it.deadline == null } == true) return
+        val active = deliveries.toList()
+        val mode = travelMode
+        val key = BuildConfig.ROUTES_API_KEY
+        if (key.isNotBlank() && !locationAllowed() && requestPermission) {
+            pendingDirections = current
+            locationRequest.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+            return
+        }
+        routeRequest?.cancel()
+        routeRequest = lifecycleScope.launch {
+            val road = calculateRoadPlan(active, mode)
+            if (!foreground || !onShift || deliveries != active || travelMode != mode ||
+                confirmationFor != null || offer?.let { it.deadline == null } == true) return@launch
+            roadPlan = road
+            val plan = road ?: demoPlan(active) ?: return@launch
+            val first = plan.stops.first().delivery
+            render()
+            val warning = routeWarning(plan)
+            val text = listOfNotNull(warning, first.order.platform, spokenDestination(first)).joinToString(". ")
+            say(text) {
+                if (foreground && onShift && deliveries == active && confirmationFor == null) {
+                    // Open the next actionable stop. Replan after the rider reports completing it.
+                    openDirections(listOf(first), mode)
+                }
+            }
+        }
+    }
+
+    private fun locationAllowed(): Boolean =
+        checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    private suspend fun riderLocation(): Location? = withTimeoutOrNull(5_000L) {
+        suspendCancellableCoroutine { continuation ->
+            val manager = getSystemService(LocationManager::class.java)
+            val provider = listOf(LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER)
+                .firstOrNull { manager.isProviderEnabled(it) }
+            if (provider == null) {
+                continuation.resume(null)
+                return@suspendCancellableCoroutine
+            }
+            val cancellation = CancellationSignal()
+            continuation.invokeOnCancellation { cancellation.cancel() }
+            try {
+                LocationManagerCompat.getCurrentLocation(manager, provider, cancellation, { handler.post(it) }) {
+                    if (continuation.isActive) continuation.resume(it)
+                }
+            } catch (_: SecurityException) {
+                if (continuation.isActive) continuation.resume(null)
+            } catch (_: IllegalArgumentException) {
+                if (continuation.isActive) continuation.resume(null)
+            }
+        }
+    }
+
+    private fun openDirections(stops: List<Delivery>, mode: TravelMode) {
+        val addresses = stops.map { it.destination + ", Singapore" }
+        val route = Uri.parse("https://www.google.com/maps/dir/").buildUpon()
+            .appendQueryParameter("api", "1")
+            .appendQueryParameter("destination", addresses.last())
+            .appendQueryParameter("travelmode", mode.mapsValue)
+            .appendQueryParameter("dir_action", "navigate")
+        if (addresses.size > 1) route.appendQueryParameter("waypoints", addresses.dropLast(1).joinToString("|"))
+        val maps = Intent(Intent.ACTION_VIEW, route.build()).setPackage("com.google.android.apps.maps")
+        val otherMaps = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(addresses.first())))
+        if (!openMap(maps) && !openMap(otherMaps)) {
+            message = string(R.string.maps_not_found)
+            render()
+            say(speech.mapsUnavailable)
         }
     }
 
@@ -475,6 +658,7 @@ class MainActivity : ComponentActivity() {
     private fun selectTravelMode(selected: TravelMode) {
         if (travelMode == selected) return
         travelMode = selected
+        roadPlan = null
         preferences.edit().putString("travel_mode", selected.name).apply()
         render()
     }
@@ -519,6 +703,8 @@ class MainActivity : ComponentActivity() {
         // freed for another rider rather than held. Resuming just lets new offers come again.
         val cancelled = paused && db.cancelActiveDeliveries() > 0
         if (paused) {
+            roadPlan = null
+            lastSpokenStop = null
             handler.removeCallbacks(nextOffer)
             deliveries = db.activeDeliveries()
         }
@@ -693,7 +879,7 @@ class MainActivity : ComponentActivity() {
             }
             Command.STATUS -> reportStatus()
             Command.HELP -> say(help())
-            Command.DIRECTIONS -> resolveDelivery(platform, stage = null)?.let(::directions)
+            Command.DIRECTIONS -> (if (platform == null) deliveries.firstOrNull() else resolveDelivery(platform, stage = null))?.let { directions(it) }
             Command.PAUSE -> setOfferPause(true)
             Command.RESUME -> setOfferPause(false)
             Command.END_SHIFT -> if (offer != null) say(speech.decideFirst) else stopShift(string(R.string.shift_ended), speak = true)
@@ -738,6 +924,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         foreground = false
+        routeRequest?.cancel()
         clearInteraction()
         handler.removeCallbacksAndMessages(null)
         voice.stopAll()

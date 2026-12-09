@@ -1,6 +1,27 @@
 # Rider Voice
 
-Rider Voice is a voice-first Android rider app. It reads incoming offers aloud and guides the rider from acceptance to pickup and drop-off. Orders currently come from a small fixed local queue. A dispatcher or Firebase can supply the queue later.
+Rider Voice is an Android prototype for delivery riders. It reads offers aloud and lets riders respond and record delivery progress by voice. GrabFood, foodpanda, and Deliveroo are simulated using local sample orders.
+
+## Features at a glance
+
+| Feature | Behaviour |
+| --- | --- |
+| Multi-platform demo | Select GrabFood, foodpanda, and Deliveroo. Manage up to three active deliveries, one per platform. Offers appear one at a time. |
+| Spoken alerts and timed decisions | Hear the platform, payout, distance, pickup and drop-off. Accept or reject by voice or tap within 60 seconds after the first announcement. Repeating preserves the timer. |
+| Smart Routing and Maps | Compares every valid pickup and drop-off sequence for up to three orders. Shows the ordered stops in **Orders** and opens Maps for the next stop in bicycle or motorbike mode. |
+| Delivery progress | Record pickups and confirm drop-offs by voice or tap. A live timer measures elapsed time after pickup. |
+| Shift controls | Start, pause, resume, and end the demo shift. Pausing or ending cancels in-progress demo deliveries. Resume enables fresh offers. |
+| Orders and Stats | Review active deliveries and recent decisions. Stats shows combined earnings, acceptance rate, delivery counts, timing records, and monthly delivery and payout totals. |
+| Voice and appearance | English, Mandarin, Malay, and Tamil. Strict, Normal, and Relaxed voice matching. Normal, Light, Dark, and Follow Phone appearance. |
+| Demo queue | 45 local sample orders. Use **Reload sample orders** when the queue is clear. |
+
+## Smart Routing
+
+The planner considers up to 90 pickup-before-drop-off sequences when three orders are awaiting pickup. It estimates travel, restaurant readiness, pickup service, and handoff service. A route qualifies if known cutoffs and delivery deadlines allow a three-minute buffer. It chooses the earliest finish, favouring more slack at the tightest stop if routes finish within 30 seconds of one another.
+
+The app advises keeping the current plan when a new demo offer would put an accepted delivery at risk. For accepted orders with no qualifying route, it flags the affected platforms and shows the sequence with the smallest worst deadline shortfall. Missing delivery deadlines produce a provisional route and a visible warning.
+
+The demo uses simulated travel legs and readiness times. With a local `ROUTES_API_KEY` and location permission, **Directions** refreshes the plan using Google Routes road estimates from the rider's current location. Completing stops updates the planned sequence. While the app is in the foreground, configured road estimates refresh when the rider has no pending offer or confirmation. Live platform intake and platform-side order actions remain pending.
 
 ## Ride flow
 
@@ -8,7 +29,7 @@ Rider Voice is a voice-first Android rider app. It reads incoming offers aloud a
 2. The app reads the offer and starts its 60-second decision timer. Say **“Rider, accept”**, **“Rider, reject”**, or **“Rider, repeat”**. A repeat keeps the original deadline.
 3. On an accepted job, say **“Rider, directions”** to hear the current destination and open the maps app. Rider Voice listens in the foreground, and the delivery stays saved while maps is open. Return to Rider Voice for the next delivery action.
 4. Say **“Rider, picked up”** to move to drop-off. Say **“Rider, delivered”** and then **“confirm delivery”** to finish. The confirmation is tied to that delivery. Completed fees appear under **Today**.
-5. Use **“Rider, status”**, **“Rider, pause offers”**, **“Rider, resume”**, **“Rider, help”**, and **“Rider, end shift”** for shift controls. The app keeps one active delivery and saves it across restarts.
+5. Use **Rider, status**, **Rider, pause offers**, **Rider, resume**, **Rider, help**, and **Rider, end shift** for shift controls. Pausing or ending a shift cancels unfinished demo deliveries.
 6. **Orders** shows offers you accepted or rejected, with progress for accepted deliveries. **Settings → Reload sample orders** appends the fixed queue when it is empty and preserves the existing history.
 
 ## Voice controls
@@ -33,7 +54,7 @@ WHERE status IN ('ACCEPTED', 'REJECTED')
 ORDER BY id DESC;
 ```
 
-For a clean run, end the shift and confirm **Settings → Debug data → Reset sample data**. This clears order history, the active delivery, and earnings on that install, then restores the eight pending sample orders. It keeps app settings, including language.
+For a clean run, end the shift and confirm **Settings → Debug data → Reset sample data**. This clears order history, the active delivery, and earnings on that install, then restores the 45 pending sample orders. It keeps app settings, including language.
 
 ## Build
 
