@@ -66,6 +66,30 @@ Open the repository root in Android Studio and run the app configuration. For a 
 
 The app uses native Android Views. MainActivity owns decisions and the shift lifecycle. OrderDb stores offers and delivery progress in SQLite, Voice manages speech sessions, and CommandParser handles local commands. The current work and deferred checks are in the team plan. [PLAN.md](PLAN.md)
 
+### Test voice controls on a physical Android phone
+
+Use a physical Android phone for voice testing. An emulator can exercise the demo flow, but its Android speech service may lack support for the selected recognition language.
+
+1. On the phone, tap **Build number** seven times in **Settings → About phone**, then enable **USB debugging** in **Developer options**. Menu names may vary by device.
+2. Connect the unlocked phone to your computer with a USB data cable. Approve the USB debugging prompt for your computer.
+3. In Android Studio, select the **app** run configuration, choose your phone in the device dropdown, and click **Run**. Android Studio installs and opens Rider Voice.
+4. While stationary, choose a language in **Settings → App language**, start a demo shift, and grant microphone access. Wait for the offer announcement to finish. Try **“Rider, repeat”** in English, **“Rider, ulang”** in Malay, or **“骑手，再说一遍”** in Mandarin. Confirm that the app repeats the offer and preserves the decision timer.
+
+If the phone does not appear in Android Studio, try another USB data cable or port. On Windows, you may need the manufacturer's USB driver. See [Run apps on a hardware device](https://developer.android.com/studio/run/device).
+
+### Configure or replace the Gemini API key
+
+1. Open [Google AI Studio API keys](https://aistudio.google.com/apikey), choose **Create API key**, and select the project you want to use. If the old key expires or is revoked, create a replacement.
+2. Add or replace the following entry in `local.properties` at the repository root. If you already use `.env`, you can update that file instead. A nonblank value in `local.properties` takes precedence.
+
+   ```properties
+   GEMINI_API_KEY=your_key_here
+   ```
+
+3. Rebuild and run the app so Gradle picks up the new key. Confirm that startup shows **Gemini AI is ON**, then test a natural-language response to a demo offer. The startup message confirms that a key is configured. A successful request confirms that the key works.
+
+Both configuration files are ignored by Git. Gradle embeds the key in the APK, so use this configuration for local testing and distribute demo APKs built without the key. The built-in voice commands remain available without Gemini.
+
 ## Shift home artwork
 
 The hero photo was created with built-in ImageGen. [Rider hero asset](app/src/main/res/drawable-nodpi/rider_shift_hero.png)
