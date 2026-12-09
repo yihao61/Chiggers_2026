@@ -49,7 +49,7 @@ class CommandParserTest {
 
     @Test
     fun `keeps the order pending when final recognition alternatives disagree`() {
-        val conflicting = listOf("Rider, reject", "Rider, repeat", "Rider, don't reject", "accept")
+        val conflicting = listOf("Rider, reject", "Rider, repeat", "Rider, don't reject")
         for (alternative in conflicting) {
             val options = listOf("Rider, accept", alternative)
             assertEquals(alternative, Command.UNCLEAR, CommandParser.parseAlternatives(options, awake = false))

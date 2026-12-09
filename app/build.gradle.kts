@@ -1,3 +1,13 @@
+import java.util.Properties
+
+// Reads GEMINI_API_KEY from local.properties or .env in the project root. Neither file goes on GitHub.
+// Without a key the app still builds, and the set commands still work.
+val geminiApiKey: String = listOf("local.properties", ".env")
+    .map { rootProject.file(it) }
+    .filter { it.exists() }
+    .map { file -> Properties().apply { file.inputStream().use { load(it) } }.getProperty("GEMINI_API_KEY", "") }
+    .firstOrNull { it.isNotBlank() }.orEmpty().trim().trim('"')
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -18,6 +28,8 @@ android {
         versionCode = 1
         versionName = "1.0"
 
+        buildConfigField("String", "GEMINI_API_KEY", "\"$geminiApiKey\"")
+
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -34,6 +46,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 

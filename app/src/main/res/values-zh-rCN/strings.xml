@@ -109,4 +109,5 @@
     <string name="voice_strict">严格</string>
     <string name="voice_normal">标准</string>
     <string name="voice_relaxed">宽松</string>
+    <string name="waiting_for_wake">说“骑手”来唤醒我</string>
 </resources>

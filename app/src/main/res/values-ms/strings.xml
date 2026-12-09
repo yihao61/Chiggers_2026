@@ -109,4 +109,5 @@
     <string name="voice_strict">Ketat</string>
     <string name="voice_normal">Biasa</string>
     <string name="voice_relaxed">Longgar</string>
+    <string name="waiting_for_wake">Sebut “Rider” untuk bercakap</string>
 </resources>

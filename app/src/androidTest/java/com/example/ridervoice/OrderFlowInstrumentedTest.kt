@@ -194,6 +194,7 @@ class OrderFlowInstrumentedTest {
                         activity.db.close()
                         activity.db = OrderDb(context, name)
                         activity.elapsedRealtime = clock::get
+                        activity.assistant = null
                         activity.startShift()
                     }
                     awaitOrderReady(scenario)

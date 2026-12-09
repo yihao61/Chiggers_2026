@@ -109,4 +109,5 @@
     <string name="voice_strict">Strict</string>
     <string name="voice_normal">Normal</string>
     <string name="voice_relaxed">Relaxed</string>
+    <string name="waiting_for_wake">Say “Rider” to talk</string>
 </resources>
