@@ -26,7 +26,7 @@ Rider Voice is a voice-first Android prototype for delivery riders. Its 40-order
 
 ## Voice commands
 
-Say the wake word with the command or say it on its own and give the command within eight seconds of the beep. Use the platform's spoken name, such as **Grab**, **Foodpanda**, or **Deliveroo**, before or after the command.
+Say the wake word with the command or say it on its own and give the command within eight seconds of the beep. Use the platform's spoken name, such as **Grab**, **Foodpanda**, or **Deliveroo**, before or after the command. The parser recognises common variants such as “GrabFood”, “Panda”, and “Deliver Roo”.
 
 | Example | What happens |
 | --- | --- |
@@ -48,6 +48,8 @@ Say the wake word with the command or say it on its own and give the command wit
 | Tamil | ஓட்டுநர் / டிரைவர் | ஏற்று, நிராகரி, மீண்டும் சொல், வழி, எடுத்துவிட்டேன், கொடுத்துவிட்டேன், விநியோகத்தை உறுதிசெய் |
 
 **Strict** requires exact command phrases. **Normal** also recognises supported variants and natural phrases. **Relaxed** tolerates some wake-word mishearings across the supported languages. The app checks supported phrases locally. If Gemini is configured, eligible unmatched text can be sent for interpretation. Keep `GEMINI_API_KEY` in an untracked local configuration file and use demo data for testing.
+
+If a named platform has no delivery at the requested stage, directions and progress commands can use the sole eligible delivery. If several deliveries are eligible, the app asks the rider to specify a platform or reports that the named platform has no matching delivery.
 
 ## Build and verification
 
