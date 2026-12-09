@@ -32,6 +32,7 @@ import com.example.ridervoice.orders.DeliveryStage
 import com.example.ridervoice.orders.Order
 import com.example.ridervoice.orders.OrderRecord
 import com.example.ridervoice.orders.OrderStatus
+import com.example.ridervoice.orders.RiderStats
 import com.example.ridervoice.orders.RiderSummary
 import com.example.ridervoice.orders.TravelMode
 import com.example.ridervoice.orders.formatCents
@@ -70,10 +71,11 @@ internal class RiderScreen(
     private val onDeliveryApp: (DeliveryApp) -> Unit,
     private val onRefill: () -> Unit,
     private val onResetSampleData: (() -> Unit)?,
-    private val orders: () -> List<OrderRecord>
+    private val orders: () -> List<OrderRecord>,
+    private val stats: () -> RiderStats
 ) {
-    private enum class Tab { RIDE, ORDERS, SETTINGS }
-    private enum class Icon { WAVE, ROUTE, ORDERS, SETTINGS, PIN, CHECK }
+    private enum class Tab { RIDE, ORDERS, STATS, SETTINGS }
+    private enum class Icon { WAVE, ROUTE, ORDERS, STATS, SETTINGS, PIN, CHECK }
 
     private enum class Appearance(val label: String) {
         NORMAL("Normal"), LIGHT("Light"), DARK("Dark"), SYSTEM("Follow phone")
@@ -236,6 +238,7 @@ internal class RiderScreen(
                 else -> drawHome(screen)
             }
             Tab.ORDERS -> drawOrders(screen)
+            Tab.STATS -> drawStats()
             Tab.SETTINGS -> drawSettings(screen)
         }
         drawFooter(screen)
@@ -350,6 +353,13 @@ internal class RiderScreen(
                 weighted(this, pill(if (pickup) string(R.string.pickup) else string(R.string.picked_up), mint, if (pickup) raised else surface))
                 weighted(this, pill(string(R.string.dropoff), if (pickup) muted else mint, if (pickup) surface else raised), 8)
             }, 8)
+            // After pickup, show a live timer counting how long this delivery has been in progress.
+            delivery.pickedUpAt?.takeIf { delivery.stage == DeliveryStage.DROPOFF }?.let { pickedUpAt ->
+                add(row().apply {
+                    weighted(this, text(string(R.string.delivering_for), 14, muted, true))
+                    addView(ElapsedTimer(pickedUpAt))
+                }, 12)
+            }
             add(divider(), 16)
             add(text(if (confirming) string(R.string.delivered_to) else if (pickup) string(R.string.head_to_pickup) else string(R.string.head_to_dropoff), 15, mint, true), 16)
             add(text(delivery.destination, 30, ink, true), 4)
@@ -416,6 +426,70 @@ internal class RiderScreen(
         }
     }
 
+    private fun drawStats() {
+        val s = stats()
+        content.add(text(string(R.string.stats), 28, ink, true))
+
+        // Delivery time: today's average and all-time average, plus the fastest run.
+        content.add(text(string(R.string.delivery_time), 18, ink, true), 20)
+        content.add(row().apply {
+            weighted(this, metric(string(R.string.avg_today), formatDuration(s.avgDeliveryMsToday), mint))
+            weighted(this, metric(string(R.string.avg_all_time), formatDuration(s.avgDeliveryMsAllTime)), gap = 8)
+        }, 9)
+        content.add(metric(string(R.string.fastest_delivery), formatDuration(s.fastestDeliveryMs), mint).apply {
+            layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
+        }, 8)
+
+        // Earnings: today and all-time.
+        content.add(text(string(R.string.earnings), 18, ink, true), 20)
+        content.add(row().apply {
+            weighted(this, metric(string(R.string.earned_today), formatCents(s.earnedTodayCents), mint))
+            weighted(this, metric(string(R.string.earned_all_time), formatCents(s.earnedAllTimeCents)), gap = 8)
+        }, 9)
+
+        // Deliveries and how reliably offers are accepted.
+        content.add(text(string(R.string.deliveries), 18, ink, true), 20)
+        content.add(row().apply {
+            weighted(this, metric(string(R.string.delivered_today), s.deliveredToday.toString(), mint))
+            weighted(this, metric(string(R.string.delivered_all_time), s.deliveredAllTime.toString()), gap = 8)
+        }, 9)
+        val acceptance = s.acceptanceRate?.let { "${Math.round(it * 100)}%" } ?: "–"
+        content.add(row().apply {
+            weighted(this, metric(string(R.string.acceptance_rate), acceptance))
+            weighted(this, metric(string(R.string.offers_rejected), (s.rejectedAllTime + s.expiredAllTime).toString()), gap = 8)
+        }, 9)
+
+        // Per-month breakdown with a simple proportional bar for deliveries.
+        content.add(text(string(R.string.deliveries_per_month), 18, ink, true), 20)
+        if (s.months.isEmpty()) {
+            content.add(card().apply { add(text(string(R.string.no_deliveries_yet), 15, muted)) }, 9)
+        } else {
+            val peak = s.months.maxOf { it.deliveries }.coerceAtLeast(1)
+            for (month in s.months) {
+                content.add(card().apply {
+                    add(row().apply {
+                        weighted(this, text(month.label, 15, ink, true))
+                        addView(text(string(R.string.month_summary, month.deliveries, formatCents(month.earnedCents)), 14, muted, true))
+                    })
+                    add(bar(month.deliveries.toFloat() / peak), 8)
+                }, 9)
+            }
+        }
+    }
+
+    /** A thin proportional bar, fraction in 0..1, used for the monthly delivery counts. */
+    private fun bar(fraction: Float): View {
+        val filled = fraction.coerceIn(0.02f, 1f)
+        return LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, dp(8))
+            background = rounded(raised, 4)
+            addView(View(activity).apply { background = rounded(mint, 4) },
+                LinearLayout.LayoutParams(0, MATCH_PARENT, filled))
+            if (filled < 1f) addView(View(activity), LinearLayout.LayoutParams(0, MATCH_PARENT, 1f - filled))
+        }
+    }
+
     private fun platformColor(app: DeliveryApp): Int {
         if (palette != Palette.LIGHT) return app.color
         return when (app) {
@@ -428,6 +502,15 @@ internal class RiderScreen(
     private fun platformLabel(order: Order): TextView {
         val app = DeliveryApp.entries.firstOrNull { it.label == order.platform }
         return text(order.platform, 14, app?.let(::platformColor) ?: muted, true)
+    }
+
+    /** Formats a duration in milliseconds as "Mm Ss" (or "Ss" under a minute); "–" when null. */
+    private fun formatDuration(ms: Long?): String {
+        if (ms == null || ms < 0) return "–"
+        val totalSeconds = ms / 1000
+        val minutes = totalSeconds / 60
+        val seconds = totalSeconds % 60
+        return if (minutes > 0) "${minutes}m ${seconds}s" else "${seconds}s"
     }
 
     private fun settingOption(
@@ -513,6 +596,7 @@ internal class RiderScreen(
                 setPadding(dp(6), dp(5), dp(6), dp(5))
                 weighted(this, navItem(Tab.RIDE, Icon.ROUTE, string(R.string.ride)))
                 weighted(this, navItem(Tab.ORDERS, Icon.ORDERS, string(R.string.orders)), 4)
+                weighted(this, navItem(Tab.STATS, Icon.STATS, string(R.string.stats)), 4)
                 weighted(this, navItem(Tab.SETTINGS, Icon.SETTINGS, string(R.string.settings)), 4)
             })
         }
@@ -719,6 +803,12 @@ internal class RiderScreen(
                     canvas.drawRoundRect(5f, 3f, 19f, 21f, 2f, 2f, paint)
                     for (y in listOf(8f, 12f, 16f)) canvas.drawLine(8f, y, 16f, y, paint)
                 }
+                Icon.STATS -> {
+                    canvas.drawLine(4f, 20f, 20f, 20f, paint)
+                    canvas.drawLine(7f, 20f, 7f, 14f, paint)
+                    canvas.drawLine(12f, 20f, 12f, 8f, paint)
+                    canvas.drawLine(17f, 20f, 17f, 11f, paint)
+                }
                 Icon.SETTINGS -> {
                     canvas.drawLine(3f, 7f, 21f, 7f, paint)
                     canvas.drawLine(3f, 17f, 21f, 17f, paint)
@@ -735,6 +825,32 @@ internal class RiderScreen(
                 }
             }
             canvas.restore()
+        }
+    }
+
+    /** A text view that counts up from [since], refreshing once a second while it's on screen. */
+    private inner class ElapsedTimer(private val since: Long) : TextView(activity) {
+        private val refresh = object : Runnable {
+            override fun run() {
+                text = formatDuration(System.currentTimeMillis() - since)
+                postDelayed(this, 1_000)
+            }
+        }
+
+        init {
+            textSize = 15f
+            setTextColor(mint)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        }
+
+        override fun onAttachedToWindow() {
+            super.onAttachedToWindow()
+            refresh.run()
+        }
+
+        override fun onDetachedFromWindow() {
+            removeCallbacks(refresh)
+            super.onDetachedFromWindow()
         }
     }
 

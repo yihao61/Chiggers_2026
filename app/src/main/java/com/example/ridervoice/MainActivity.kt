@@ -151,7 +151,8 @@ class MainActivity : ComponentActivity() {
             onDeliveryApp = ::toggleDeliveryApp,
             onRefill = ::refillQueue,
             onResetSampleData = if (debuggable) ::confirmResetSampleData else null,
-            orders = { db.orderHistory() }
+            orders = { db.orderHistory() },
+            stats = { db.stats() }
         )
         voice = Voice(this, language, ::onRecognitionFinal) {
             voiceStatus = it

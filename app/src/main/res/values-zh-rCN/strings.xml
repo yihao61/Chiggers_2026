@@ -110,5 +110,22 @@
     <string name="voice_strict">严格</string>
     <string name="voice_normal">标准</string>
     <string name="voice_relaxed">宽松</string>
+    <string name="stats">统计</string>
+    <string name="delivery_time">配送时间</string>
+    <string name="avg_today">今日平均</string>
+    <string name="avg_all_time">历史平均</string>
+    <string name="fastest_delivery">最快配送</string>
+    <string name="earnings">收入</string>
+    <string name="earned_today">今日</string>
+    <string name="earned_all_time">累计</string>
+    <string name="deliveries">配送</string>
+    <string name="delivered_today">今日</string>
+    <string name="delivered_all_time">累计</string>
+    <string name="acceptance_rate">接单率</string>
+    <string name="offers_rejected">已拒 / 超时</string>
+    <string name="deliveries_per_month">每月配送</string>
+    <string name="no_deliveries_yet">完成一单后即可查看每月统计。</string>
+    <string name="month_summary">%1$d 单 · %2$s</string>
+    <string name="delivering_for">已配送</string>
     <string name="waiting_for_wake">说“骑手”来唤醒我</string>
 </resources>
