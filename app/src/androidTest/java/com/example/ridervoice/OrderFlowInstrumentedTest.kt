@@ -27,6 +27,11 @@ import java.util.concurrent.atomic.AtomicLong
 
 @RunWith(AndroidJUnit4::class)
 class OrderFlowInstrumentedTest {
+    private companion object {
+        // Number of demo orders seeded into a fresh database (see OrderDb.seed).
+        const val SEED_ORDERS = 40
+    }
+
     @Test
     fun onlyAWakeGatedUnambiguousCommandClosesTheOrder() = withOrder { activity, clock, db ->
         heard(activity, "accept")
@@ -37,14 +42,20 @@ class OrderFlowInstrumentedTest {
         heard(activity, "Rider, take your time")
         heard(activity, "Rider, I think I’ll accept. Actually, don’t accept.")
         heard(activity, "Rider, accept", "Rider, reject")
-        assertEquals(8, db.totals().pending)
+        assertEquals(SEED_ORDERS, db.totals().pending)
 
         heard(activity, "Rider, repeat")
         awaitDescription(activity, "Time left 52 sec")
         heard(activity, "Rider, except")
 
         awaitText(activity, "Order accepted.")
-        assertEquals(OrderTotals(1, 0, 0, 7, 720), db.totals())
+        // Offers arrive in random order, so assert on counts and the completed delivery's own fee,
+        // not a fixed order. One order is now accepted and in delivery; the rest stay pending.
+        val accepted = db.activeDeliveries().single()
+        val totals = db.totals()
+        assertEquals(1, totals.accepted)
+        assertEquals(SEED_ORDERS - 1, totals.pending)
+        assertEquals(accepted.order.feeCents.toLong(), totals.earnedCents)
     }
 
     @Test
@@ -52,14 +63,21 @@ class OrderFlowInstrumentedTest {
         val response = askClassifier(activity)
         tap(activity, "Reject")
         awaitText(activity, "Order rejected.")
-        assertEquals(OrderTotals(0, 1, 0, 7, 0), db.totals())
+        assertEquals(OrderTotals(0, 1, 0, SEED_ORDERS - 1, 0), db.totals())
 
         awaitOrderReady(activity)
         response.complete("ACCEPT")
         awaitMainThread()
-        assertEquals(OrderTotals(0, 1, 0, 7, 0), db.totals())
+        // The late AI reply must not accept the next order.
+        assertEquals(OrderTotals(0, 1, 0, SEED_ORDERS - 1, 0), db.totals())
         tap(activity, "Accept")
-        assertEquals(OrderTotals(1, 1, 0, 6, 540), db.totals())
+        // One accepted now; its fee (whichever order it was) is the only earnings.
+        val accepted = db.activeDeliveries().single()
+        val totals = db.totals()
+        assertEquals(1, totals.accepted)
+        assertEquals(1, totals.rejected)
+        assertEquals(SEED_ORDERS - 2, totals.pending)
+        assertEquals(accepted.order.feeCents.toLong(), totals.earnedCents)
     }
 
     @Test
@@ -69,14 +87,14 @@ class OrderFlowInstrumentedTest {
         awaitText(activity, "Offer timed out.")
         expiredResponse.complete("ACCEPT")
         awaitMainThread()
-        assertEquals(OrderTotals(0, 0, 1, 7, 0), db.totals())
+        assertEquals(OrderTotals(0, 0, 1, SEED_ORDERS - 1, 0), db.totals())
 
         awaitOrderReady(activity)
         val stoppedResponse = askClassifier(activity)
         activity.onActivity { it.stopShift("Shift ended.") }
         stoppedResponse.complete("ACCEPT")
         awaitMainThread()
-        assertEquals(OrderTotals(0, 0, 1, 7, 0), db.totals())
+        assertEquals(OrderTotals(0, 0, 1, SEED_ORDERS - 1, 0), db.totals())
     }
 
     @Test
@@ -87,26 +105,34 @@ class OrderFlowInstrumentedTest {
         awaitDescription(activity, withRiderLanguage(RiderLanguage.MANDARIN).getString(R.string.timer_time_left, 51L))
         response.complete("ACCEPT")
         awaitMainThread()
-        assertEquals(OrderTotals(0, 0, 0, 8, 0), db.totals())
+        // The reply from the previous language is discarded; nothing is accepted yet.
+        assertEquals(OrderTotals(0, 0, 0, SEED_ORDERS, 0), db.totals())
 
         heard(activity, "骑手，接单")
         awaitText(activity, withRiderLanguage(RiderLanguage.MANDARIN).getString(R.string.order_accepted))
-        assertEquals(OrderTotals(1, 0, 0, 7, 720), db.totals())
+        val accepted = db.activeDeliveries().single()
+        val totals = db.totals()
+        assertEquals(1, totals.accepted)
+        assertEquals(SEED_ORDERS - 1, totals.pending)
+        assertEquals(accepted.order.feeCents.toLong(), totals.earnedCents)
     }
 
     @Test
     fun localSentenceAcceptsAndOnlyTheCompletedDeliveryEarnsTheFee() = withOrder { activity, _, db ->
         heard(activity, "Rider, I'd like to accept this order")
         awaitText(activity, "Order accepted.")
-        assertEquals(DeliveryStage.PICKUP, db.activeDelivery()?.stage)
+        val accepted = db.activeDeliveries().single()
+        assertEquals(DeliveryStage.PICKUP, accepted.stage)
         assertEquals(0L, db.summary().earnedToday)
 
+        // Active deliveries and their action buttons now live on the Orders tab.
+        tapDescription(activity, "Orders")
         tap(activity, "Picked up")
-        assertEquals(DeliveryStage.DROPOFF, db.activeDelivery()?.stage)
+        assertEquals(DeliveryStage.DROPOFF, db.activeDeliveries().single().stage)
         tap(activity, "Delivered")
         tap(activity, "Confirm")
-        assertEquals(null, db.activeDelivery())
-        assertEquals(720L, db.summary().earnedToday)
+        assertEquals(emptyList<Any>(), db.activeDeliveries())
+        assertEquals(accepted.order.feeCents.toLong(), db.summary().earnedToday)
         assertEquals(1, db.summary().deliveredToday)
     }
 
@@ -133,9 +159,9 @@ class OrderFlowInstrumentedTest {
     ) { activity, _, db ->
         awaitText(activity, "Deliveroo")
         heard(activity, "Rider, except")
-        assertEquals(8, db.totals().pending)
+        assertEquals(SEED_ORDERS, db.totals().pending)
         tap(activity, "Accept")
-        assertEquals("Deliveroo", db.activeDelivery()?.order?.platform)
+        assertEquals("Deliveroo", db.activeDeliveries().single().order.platform)
         assertEquals("Deliveroo", db.orderHistory().single().order.platform)
     }
 
