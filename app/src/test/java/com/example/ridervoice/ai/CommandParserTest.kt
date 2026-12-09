@@ -94,6 +94,19 @@ class CommandParserTest {
     }
 
     @Test
+    fun `reads the platform from common mishearings of the brand name`() {
+        // The recogniser often splits or mangles brand names; these still resolve.
+        assertEquals("Grab", decide("Rider, grab food picked up").platform)
+        assertEquals("Foodpanda", decide("Rider, food panda delivered").platform)
+        assertEquals("Foodpanda", decide("Rider, panda picked up").platform)
+        assertEquals("Deliveroo", decide("Rider, deliver roo delivered").platform)
+        decide("Rider, food panda picked up").let {
+            assertEquals(Command.PICKED_UP, it.command)
+            assertEquals("Foodpanda", it.platform)
+        }
+    }
+
+    @Test
     fun `leaves the platform unset when no platform is named`() {
         decide("Rider, delivered").let {
             assertEquals(Command.DELIVERED, it.command)

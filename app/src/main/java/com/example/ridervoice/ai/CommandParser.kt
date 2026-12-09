@@ -111,8 +111,9 @@ object CommandParser {
     private val platformNames: Map<String, String> = mapOf(
         "grab" to "Grab", "grap" to "Grab", "crab" to "Grab", "grab food" to "Grab", "grabfood" to "Grab",
         "foodpanda" to "Foodpanda", "food panda" to "Foodpanda", "panda" to "Foodpanda", "fuudpanda" to "Foodpanda",
-        "deliveroo" to "Deliveroo", "deliver roo" to "Deliveroo",
-        "deliveru" to "Deliveroo", "delivaroo" to "Deliveroo"
+        "foot panda" to "Foodpanda", "food pander" to "Foodpanda", "food banda" to "Foodpanda",
+        "deliveroo" to "Deliveroo", "deliver roo" to "Deliveroo", "deliveroos" to "Deliveroo",
+        "deliveru" to "Deliveroo", "delivaroo" to "Deliveroo", "delivery roo" to "Deliveroo"
     )
 
     // Add more ways to say each command here. A phrase must match the whole command after "Rider".
