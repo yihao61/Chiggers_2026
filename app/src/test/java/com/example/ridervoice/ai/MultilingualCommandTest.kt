@@ -74,6 +74,35 @@ class MultilingualCommandTest {
     }
 
     @Test
+    fun relaxedModeToleratesAMisheardWakeWordInEveryLanguage() {
+        // English: "wider" ~ "rider". Normal ignores it; relaxed accepts the command after it.
+        assertEquals(Command.NONE, CommandParser.parse("wider reject", false, RiderLanguage.ENGLISH))
+        assertEquals(Command.REJECT, CommandParser.parse("wider reject", false, RiderLanguage.ENGLISH, Strictness.RELAXED))
+
+        // Malay: "pemando" ~ "pemandu".
+        assertEquals(Command.NONE, CommandParser.parse("pemando tolak", false, RiderLanguage.MALAY))
+        assertEquals(Command.REJECT, CommandParser.parse("pemando tolak", false, RiderLanguage.MALAY, Strictness.RELAXED))
+
+        // Tamil: "drivar" ~ "driver" (a romanised wake word).
+        assertEquals(Command.NONE, CommandParser.parse("drivar sari", false, RiderLanguage.TAMIL))
+        assertEquals(Command.ACCEPT, CommandParser.parse("drivar sari", false, RiderLanguage.TAMIL, Strictness.RELAXED))
+
+        // Mandarin: "骑士" ~ "骑手" (one character changed), glued to the command with no space.
+        assertEquals(Command.NONE, CommandParser.parse("骑士接单", false, RiderLanguage.MANDARIN))
+        assertEquals(Command.ACCEPT, CommandParser.parse("骑士接单", false, RiderLanguage.MANDARIN, Strictness.RELAXED))
+    }
+
+    @Test
+    fun relaxedModeStillRejectsUnrelatedWakeWordsAndKeepsRequiringACommand() {
+        // A far-off first word is not a near-miss wake word, so it stays ignored even when relaxed.
+        assertEquals(Command.NONE, CommandParser.parse("hello reject", false, RiderLanguage.ENGLISH, Strictness.RELAXED))
+        assertEquals(Command.NONE, CommandParser.parse("makan tolak", false, RiderLanguage.MALAY, Strictness.RELAXED))
+        // A near-miss wake word with no valid command still never becomes a decision.
+        assertEquals(Command.WAKE_ONLY, CommandParser.parse("wider", false, RiderLanguage.ENGLISH, Strictness.RELAXED))
+        assertEquals(Command.UNCLEAR, CommandParser.parse("wider blah blah", false, RiderLanguage.ENGLISH, Strictness.RELAXED))
+    }
+
+    @Test
     fun forwardsOnlyEligibleUnambiguousSentences() {
         val english = RiderLanguage.ENGLISH
         val indirect = "um i'd like to accept this order"

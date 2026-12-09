@@ -3,6 +3,7 @@ package com.example.ridervoice
 import android.content.Context
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.example.ridervoice.orders.DeliveryStage
 import com.example.ridervoice.orders.OrderDb
 import com.example.ridervoice.orders.OrderStatus
 import com.example.ridervoice.orders.OrderTotals
@@ -49,28 +50,71 @@ class OrderDbInstrumentedTest {
     }
 
     @Test
-    fun earningsPersistAndResetWithAcceptedOrdersOnly() {
+    fun allowsOneActiveDeliveryPerPlatformAtATime() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val name = "earnings-test-${UUID.randomUUID()}.db"
+        val name = "per-platform-test-${UUID.randomUUID()}.db"
         try {
             OrderDb(context, name).use { db ->
-                assertEquals(OrderTotals(0, 0, 0, 8, 0), db.totals())
                 val first = checkNotNull(db.nextPending())
-                assertTrue(db.finish(first.id, OrderStatus.ACCEPTED))
-                assertFalse(db.finish(first.id, OrderStatus.REJECTED))
-                assertTrue(db.finish(checkNotNull(db.nextPending()).id, OrderStatus.ACCEPTED))
-                assertTrue(db.finish(checkNotNull(db.nextPending()).id, OrderStatus.REJECTED))
-                assertTrue(db.finish(checkNotNull(db.nextPending()).id, OrderStatus.EXPIRED))
-                assertEquals(OrderTotals(2, 1, 1, 4, 1260), db.totals())
-            }
-            OrderDb(context, name).use { db ->
-                assertEquals(OrderTotals(2, 1, 1, 4, 1260), db.totals())
-                assertEquals("$12.60", formatCents(db.totals().earnedCents))
-                db.reset()
-                assertEquals(OrderTotals(0, 0, 0, 8, 0), db.totals())
+                val second = checkNotNull(db.somePending(SEED_ORDERS).firstOrNull { it.id != first.id })
+                val third = checkNotNull(
+                    db.somePending(SEED_ORDERS).firstOrNull { it.id != first.id && it.id != second.id }
+                )
+
+                // One active Grab delivery.
+                assertTrue(db.acceptForDelivery(first.id, "Grab"))
+                // A second Grab is refused while the first Grab is still active.
+                assertFalse(db.acceptForDelivery(second.id, "Grab"))
+                // A different platform is allowed at the same time.
+                assertTrue(db.acceptForDelivery(third.id, "Foodpanda"))
+
+                assertEquals(setOf("Grab", "Foodpanda"), db.busyPlatforms())
+                assertEquals(2, db.activeDeliveries().size)
+
+                // Completing the Grab delivery frees that platform for a new Grab order.
+                val grab = checkNotNull(db.activeDeliveries().firstOrNull { it.order.platform == "Grab" })
+                assertTrue(db.advance(grab))                              // PICKUP -> DROPOFF
+                assertTrue(db.advance(grab.copy(stage = DeliveryStage.DROPOFF))) // DROPOFF -> DELIVERED
+                assertEquals(setOf("Foodpanda"), db.busyPlatforms())
+                assertTrue(db.acceptForDelivery(second.id, "Grab"))
             }
         } finally {
             context.deleteDatabase(name)
         }
+    }
+
+    @Test
+    fun earningsPersistAndResetWithAcceptedOrdersOnly() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "earnings-test-${UUID.randomUUID()}.db"
+        try {
+            var expectedEarned = 0L
+            OrderDb(context, name).use { db ->
+                assertEquals(OrderTotals(0, 0, 0, SEED_ORDERS, 0), db.totals())
+                // Offers are random, so capture each order's own fee rather than assuming which one.
+                val first = checkNotNull(db.nextPending())
+                assertTrue(db.finish(first.id, OrderStatus.ACCEPTED))
+                expectedEarned += first.feeCents
+                assertFalse(db.finish(first.id, OrderStatus.REJECTED))
+                val second = checkNotNull(db.nextPending())
+                assertTrue(db.finish(second.id, OrderStatus.ACCEPTED))
+                expectedEarned += second.feeCents
+                assertTrue(db.finish(checkNotNull(db.nextPending()).id, OrderStatus.REJECTED))
+                assertTrue(db.finish(checkNotNull(db.nextPending()).id, OrderStatus.EXPIRED))
+                assertEquals(OrderTotals(2, 1, 1, SEED_ORDERS - 4, expectedEarned), db.totals())
+            }
+            OrderDb(context, name).use { db ->
+                assertEquals(OrderTotals(2, 1, 1, SEED_ORDERS - 4, expectedEarned), db.totals())
+                assertEquals(formatCents(expectedEarned), formatCents(db.totals().earnedCents))
+                db.reset()
+                assertEquals(OrderTotals(0, 0, 0, SEED_ORDERS, 0), db.totals())
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
+    private companion object {
+        const val SEED_ORDERS = 40
     }
 }

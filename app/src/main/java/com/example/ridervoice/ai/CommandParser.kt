@@ -17,7 +17,11 @@ data class SentenceCandidate(val text: String, val language: RiderLanguage, val 
  * Speech that wasn't addressed to the app never gets a freeText, so it never reaches the AI.
  */
 data class SpeechDecision(
-    val command: Command, val sentence: SentenceCandidate? = null, val freeText: String? = null
+    val command: Command,
+    val sentence: SentenceCandidate? = null,
+    val freeText: String? = null,
+    /** The delivery platform named in the command ("Grab", "Foodpanda", "Deliveroo"), if any. */
+    val platform: String? = null
 )
 
 object CommandParser {
@@ -101,6 +105,15 @@ object CommandParser {
     )
 
     private val englishWakeAliases = listOf("ryder", "writer", "raider", "rhida", "rida")
+
+    // Spoken or misheard platform names mapped to the canonical DeliveryApp label.
+    // Lets the rider say which delivery a command is about: "Rider, Grab delivered".
+    private val platformNames: Map<String, String> = mapOf(
+        "grab" to "Grab", "grap" to "Grab", "crab" to "Grab", "grab food" to "Grab", "grabfood" to "Grab",
+        "foodpanda" to "Foodpanda", "food panda" to "Foodpanda", "panda" to "Foodpanda", "fuudpanda" to "Foodpanda",
+        "deliveroo" to "Deliveroo", "deliver roo" to "Deliveroo",
+        "deliveru" to "Deliveroo", "delivaroo" to "Deliveroo"
+    )
 
     // Add more ways to say each command here. A phrase must match the whole command after "Rider".
     private val englishOperations = mapOf(
@@ -224,32 +237,75 @@ object CommandParser {
 
         val wake = if (english && allowAliases) phrases.wake + englishWakeAliases else phrases.wake
         val afterWake = removePrefix(addressed, wake, separator)
-            ?: if (strictness == Strictness.RELAXED) removeApproximateWake(addressed, phrases.wake) else null
+            ?: if (strictness == Strictness.RELAXED) removeApproximateWake(addressed, wake, separator) else null
         if (afterWake == null && !awake) return ignored
         val body = afterWake ?: utterance
         if (body.isEmpty()) return SpeechDecision(Command.WAKE_ONLY)
 
+        // "Rider, Grab delivered" names which delivery the command is about. Strip the platform
+        // from the front and remember it; the rest is matched as a normal command. If nothing
+        // sensible follows the platform, keep the original text so ordinary phrases still work.
+        val (platform, afterPlatform) = stripPlatform(body, separator)
+
+        decideFrom(afterPlatform, phrases, language, allowAliases, strictness, afterWake, platform)
+            ?.let { return it }
+        if (platform != null) {
+            // Platform named but command unclear (e.g. "Rider, Grab"): try the original body too.
+            decideFrom(body, phrases, language, allowAliases, strictness, afterWake, null)?.let { return it }
+        }
+        return when {
+            strictness == Strictness.STRICT -> if (afterWake != null) unclear else ignored
+            afterWake != null -> SpeechDecision(Command.UNCLEAR, freeText = body)
+            else -> SpeechDecision(Command.NONE, freeText = body)
+        }
+    }
+
+    /** Matches a command (with optional filler/ending trimming) in [body]; null if none matched. */
+    private fun decideFrom(
+        body: String, phrases: Phrases, language: RiderLanguage, allowAliases: Boolean,
+        strictness: Strictness, afterWake: String?, platform: String?
+    ): SpeechDecision? {
+        if (body.isEmpty()) return null
+        val separator = if (language == RiderLanguage.MANDARIN) "" else " "
+        val english = language == RiderLanguage.ENGLISH
         val polite = when (language) {
             RiderLanguage.ENGLISH -> body.removePrefix("please ").removeSuffix(" please")
             RiderLanguage.MANDARIN -> body.removePrefix("请").removePrefix("請")
             RiderLanguage.MALAY -> body.removePrefix("sila ").removePrefix("tolong ")
             RiderLanguage.TAMIL -> body.removePrefix("தயவுசெய்து ")
         }
-        matchCommand(polite, phrases, language, allowAliases)?.let { return SpeechDecision(it) }
-        if (strictness == Strictness.STRICT) return if (afterWake != null) unclear else ignored
+        matchCommand(polite, phrases, language, allowAliases)?.let { return SpeechDecision(it, platform = platform) }
+        if (strictness == Strictness.STRICT) return null
 
         // "Yap, order picked up already" means the same as "order picked up".
         var casual = removePrefix(polite, phrases.fillers, separator)?.ifEmpty { null } ?: polite
         if (english) englishEndings.firstOrNull { casual.endsWith(it) }?.let { casual = casual.removeSuffix(it) }
-        if (casual != polite) matchCommand(casual, phrases, language, allowAliases)?.let { return SpeechDecision(it) }
+        if (casual != polite) matchCommand(casual, phrases, language, allowAliases)
+            ?.let { return SpeechDecision(it, platform = platform) }
 
-        val sentence = removePrefix(body, phrases.fillers, separator) ?: body
-        val intent = phrases.indirect[sentence]
-        return when {
-            intent != null -> SpeechDecision(Command.UNCLEAR, SentenceCandidate(body, language, intent))
-            afterWake != null -> SpeechDecision(Command.UNCLEAR, freeText = body)
-            else -> SpeechDecision(Command.NONE, freeText = body)
+        // An indirect accept/reject/repeat sentence only makes sense without a platform prefix.
+        if (platform == null) {
+            val sentence = removePrefix(body, phrases.fillers, separator) ?: body
+            phrases.indirect[sentence]?.let {
+                return SpeechDecision(Command.UNCLEAR, SentenceCandidate(body, language, it))
+            }
         }
+        return null
+    }
+
+    /** Pulls a leading platform name off the command body. Returns the canonical label and the rest. */
+    private fun stripPlatform(body: String, separator: String): Pair<String?, String> {
+        // Longest names first so "grab food" wins over "grab", "food panda" over "panda".
+        for ((spoken, label) in platformNames.entries.sortedByDescending { it.key.length }) {
+            val rest = when {
+                body == spoken -> ""
+                separator.isNotEmpty() && body.startsWith("$spoken$separator") -> body.removePrefix("$spoken$separator")
+                separator.isEmpty() && body.startsWith(spoken) -> body.removePrefix(spoken)
+                else -> continue
+            }
+            return label to rest
+        }
+        return null to body
     }
 
     private fun matchCommand(
@@ -262,13 +318,34 @@ object CommandParser {
         else -> null
     }
 
-    // Relax only the wake word. Every decision still requires a full command match.
-    private fun removeApproximateWake(text: String, wake: List<String>): String? {
-        val first = text.substringBefore(' ')
+    // Relax only the wake word, in any language. Every decision still requires a full command
+    // match, so a near-miss trigger never becomes a decision on its own.
+    private fun removeApproximateWake(text: String, wake: List<String>, separator: String): String? {
+        latinApproximateWake(text, wake, separator)?.let { return it }
+        if (separator.isEmpty()) nativeApproximateWake(text, wake)?.let { return it }
+        return null
+    }
+
+    // Space-separated scripts (English, Malay, romanised Tamil): fuzzy-match the first word
+    // against Latin wake words of length >= 5, then return the rest of the sentence.
+    private fun latinApproximateWake(text: String, wake: List<String>, separator: String): String? {
+        if (separator.isEmpty()) return null
+        val first = text.substringBefore(separator)
         if (first.length < 5 || first.any { it !in 'a'..'z' }) return null
-        return if (wake.any { it.length >= 5 && it.all { char -> char in 'a'..'z' } && oneEditApart(it, first) }) {
-            text.substringAfter(' ', "")
-        } else null
+        val latinWake = wake.filter { it.length >= 5 && it.all { char -> char in 'a'..'z' } }
+        return if (latinWake.any { oneEditApart(it, first) }) text.substringAfter(separator, "") else null
+    }
+
+    // No-separator scripts (Mandarin): the wake word sits at the very start with nothing between
+    // it and the command. Tolerate a single changed character in the native wake word, then take
+    // the remainder as the command body. Restricted to wake words of length >= 2 to stay safe.
+    private fun nativeApproximateWake(text: String, wake: List<String>): String? {
+        for (word in wake.filter { it.length >= 2 && it.none { char -> char in 'a'..'z' } }) {
+            if (text.length < word.length) continue
+            val head = text.substring(0, word.length)
+            if (head != word && oneEditApart(word, head)) return text.substring(word.length)
+        }
+        return null
     }
 
     private fun oneEditApart(expected: String, heard: String): Boolean {

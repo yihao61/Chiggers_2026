@@ -47,8 +47,8 @@ internal data class RiderViewState(
     val travelMode: TravelMode,
     val summary: RiderSummary,
     val offer: Order?,
-    val delivery: Delivery?,
-    val confirming: Boolean,
+    val deliveries: List<Delivery>,
+    val confirmingId: Long?,
     val message: String?,
     val strictness: Strictness,
     val deliveryApps: Set<DeliveryApp>
@@ -60,9 +60,9 @@ internal class RiderScreen(
     private val onPauseOffers: () -> Unit,
     private val onAccept: () -> Unit,
     private val onReject: () -> Unit,
-    private val onDirections: () -> Unit,
-    private val onAdvance: () -> Unit,
-    private val onConfirm: () -> Unit,
+    private val onDirections: (Delivery) -> Unit,
+    private val onAdvance: (Delivery) -> Unit,
+    private val onConfirm: (Delivery) -> Unit,
     private val onCancel: () -> Unit,
     private val onLanguage: (RiderLanguage) -> Unit,
     private val onTravelMode: (TravelMode) -> Unit,
@@ -197,9 +197,10 @@ internal class RiderScreen(
         if (previous?.language != next.language) localized = activity.withRiderLanguage(next.language)
         state = next
         if (previous?.offer?.id != next.offer?.id) timeMs = null
-        val changedWork = previous?.offer?.id != next.offer?.id ||
-                previous?.delivery?.order?.id != next.delivery?.order?.id ||
-                previous?.delivery?.stage != next.delivery?.stage || previous?.shiftOn != next.shiftOn
+        // Jump to the Ride tab when a new offer arrives or the shift toggles, so the rider sees it.
+        // Deliveries live on the Orders tab, so delivery changes don't force a tab switch.
+        val newOffer = next.offer != null && previous?.offer?.id != next.offer.id
+        val changedWork = newOffer || previous?.shiftOn != next.shiftOn
         if (changedWork) tab = Tab.RIDE
         draw()
         if (changedWork) scroll.scrollTo(0, 0)
@@ -232,10 +233,9 @@ internal class RiderScreen(
         when (tab) {
             Tab.RIDE -> when {
                 screen.offer != null -> drawOffer(screen, screen.offer)
-                screen.delivery != null && screen.shiftOn -> drawDelivery(screen, screen.delivery)
                 else -> drawHome(screen)
             }
-            Tab.ORDERS -> drawOrders()
+            Tab.ORDERS -> drawOrders(screen)
             Tab.SETTINGS -> drawSettings(screen)
         }
         drawFooter(screen)
@@ -259,7 +259,7 @@ internal class RiderScreen(
 
     private fun drawHome(screen: RiderViewState) {
         if (!screen.shiftOn) {
-            val resume = screen.delivery != null
+            val resume = screen.deliveries.isNotEmpty()
             content.add(hero(
                 if (resume) string(R.string.resume_delivery) else string(R.string.ready_to_ride),
                 if (resume) string(R.string.progress_saved) else string(R.string.shift_intro)
@@ -340,18 +340,19 @@ internal class RiderScreen(
         content.add(voiceCard(), 14)
     }
 
-    private fun drawDelivery(screen: RiderViewState, delivery: Delivery) {
+    /** One active-delivery card on the Orders tab, with its own stage, route and action buttons. */
+    private fun deliveryCard(screen: RiderViewState, delivery: Delivery): View {
         val pickup = delivery.stage == DeliveryStage.PICKUP
-        content.add(text(if (screen.confirming) string(R.string.confirm_dropoff) else string(R.string.active_delivery), 28, ink, true))
-        content.add(card().apply {
+        val confirming = screen.confirmingId == delivery.order.id
+        return card().apply {
             add(platformLabel(delivery.order))
             add(row().apply {
                 weighted(this, pill(if (pickup) string(R.string.pickup) else string(R.string.picked_up), mint, if (pickup) raised else surface))
                 weighted(this, pill(string(R.string.dropoff), if (pickup) muted else mint, if (pickup) surface else raised), 8)
             }, 8)
             add(divider(), 16)
-            add(text(if (screen.confirming) string(R.string.delivered_to) else if (pickup) string(R.string.head_to_pickup) else string(R.string.head_to_dropoff), 15, mint, true), 16)
-            add(text(delivery.destination, 34, ink, true), 4)
+            add(text(if (confirming) string(R.string.delivered_to) else if (pickup) string(R.string.head_to_pickup) else string(R.string.head_to_dropoff), 15, mint, true), 16)
+            add(text(delivery.destination, 30, ink, true), 4)
             if (pickup) add(text(delivery.order.restaurant, 17, muted), 5)
             add(routeStop(if (pickup) string(R.string.next_dropoff) else string(R.string.picked_up_from),
                 if (pickup) delivery.order.dropoff else delivery.order.pickup, "", if (pickup) amber else muted), 20)
@@ -360,19 +361,39 @@ internal class RiderScreen(
                 weighted(this, metric(string(R.string.delivery_fee), delivery.order.fee, mint))
                 weighted(this, metric(string(R.string.route_distance), delivery.order.km), 8)
             }, 12)
-        }, 14)
-        screen.message?.let { content.add(text(it, 15, amber, true), 12) }
-        content.add(voiceCard(), 14)
-        if (!screen.confirming) content.add(button(string(R.string.end_shift), action = onShift), 12)
+            add(row().apply {
+                if (confirming) {
+                    weighted(this, button(string(R.string.cancel), action = onCancel))
+                    weighted(this, button(string(R.string.confirm), primary = true) { onConfirm(delivery) }, 10)
+                } else {
+                    weighted(this, button(string(R.string.directions)) { onDirections(delivery) })
+                    weighted(this, button(
+                        if (pickup) string(R.string.picked_up) else string(R.string.delivered),
+                        primary = true
+                    ) { onAdvance(delivery) }, 10)
+                }
+            }, 14)
+        }
     }
 
-    private fun drawOrders() {
+    private fun drawOrders(screen: RiderViewState) {
         content.add(text(string(R.string.orders), 28, ink, true))
-        val records = orders()
+        screen.message?.let { content.add(text(it, 15, amber, true), 12) }
+
+        // Active deliveries first: each shows its stage and its own action buttons.
+        if (screen.deliveries.isNotEmpty()) {
+            content.add(text(string(R.string.active_delivery), 18, ink, true), 16)
+            for (delivery in screen.deliveries) content.add(deliveryCard(screen, delivery), 10)
+        }
+
+        val records = orders().filter { it.stage == null || it.stage == DeliveryStage.DELIVERED }
         if (records.isEmpty()) {
-            content.add(card().apply { add(text(string(R.string.history_empty), 17, ink, true)) }, 14)
+            if (screen.deliveries.isEmpty()) {
+                content.add(card().apply { add(text(string(R.string.history_empty), 17, ink, true)) }, 14)
+            }
             return
         }
+        content.add(text(string(R.string.recent_orders), 18, ink, true), 20)
         for (record in records) {
             val order = record.order
             val label = when {
@@ -487,18 +508,6 @@ internal class RiderScreen(
                 weighted(this, button(string(R.string.reject), color = danger, action = onReject))
                 weighted(this, button(string(R.string.accept), primary = true, action = onAccept), 10)
             })
-            tab == Tab.RIDE && screen.shiftOn && screen.delivery != null -> footer.add(row().apply {
-                if (screen.confirming) {
-                    weighted(this, button(string(R.string.cancel), action = onCancel))
-                    weighted(this, button(string(R.string.confirm), primary = true, action = onConfirm), 10)
-                } else {
-                    weighted(this, button(string(R.string.directions), action = onDirections))
-                    weighted(this, button(
-                        if (screen.delivery.stage == DeliveryStage.PICKUP) string(R.string.picked_up) else string(R.string.delivered),
-                        primary = true, action = onAdvance
-                    ), 10)
-                }
-            })
             else -> footer.add(row().apply {
                 background = rounded(surface, 20, line)
                 setPadding(dp(6), dp(5), dp(6), dp(5))
@@ -563,10 +572,10 @@ internal class RiderScreen(
             !micAllowed -> string(R.string.tap_controls_available)
             !screen.shiftOn -> string(R.string.voice_starts_with_shift, screen.language.label)
             voice.recognitionBlocked -> voice.notice ?: string(R.string.use_tap_controls)
-            screen.confirming -> speech.confirmDropoff
+            screen.confirmingId != null -> speech.confirmDropoff
             screen.offer != null -> speech.offerHelp
-            screen.delivery?.stage == DeliveryStage.PICKUP -> string(R.string.say_either_command, speech.directionsExample, speech.pickupExample)
-            screen.delivery != null -> string(R.string.say_either_command, speech.directionsExample, speech.dropoffExample)
+            screen.deliveries.any { it.stage == DeliveryStage.PICKUP } -> string(R.string.say_either_command, speech.directionsExample, speech.pickupExample)
+            screen.deliveries.isNotEmpty() -> string(R.string.say_either_command, speech.directionsExample, speech.dropoffExample)
             else -> string(R.string.say_status_command, speech.statusExample)
         }
         voiceTitle?.text = title
