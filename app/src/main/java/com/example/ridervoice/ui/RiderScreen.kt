@@ -30,8 +30,7 @@ import com.example.ridervoice.orders.Delivery
 import com.example.ridervoice.orders.DeliveryApp
 import com.example.ridervoice.orders.DeliveryStage
 import com.example.ridervoice.orders.Order
-import com.example.ridervoice.orders.OrderRecord
-import com.example.ridervoice.orders.OrderStatus
+import com.example.ridervoice.orders.EarningsDay
 import com.example.ridervoice.orders.RiderSummary
 import com.example.ridervoice.orders.TravelMode
 import com.example.ridervoice.orders.formatCents
@@ -42,7 +41,6 @@ import com.example.ridervoice.voice.withRiderLanguage
 
 internal data class RiderViewState(
     val shiftOn: Boolean,
-    val paused: Boolean,
     val language: RiderLanguage,
     val travelMode: TravelMode,
     val summary: RiderSummary,
@@ -51,13 +49,17 @@ internal data class RiderViewState(
     val confirmingId: Long?,
     val message: String?,
     val strictness: Strictness,
-    val deliveryApps: Set<DeliveryApp>
+    val deliveryApps: Set<DeliveryApp>,
+    val endedPlatforms: Set<String>,
+    val priorityId: Long?
 )
 
 internal class RiderScreen(
     private val activity: Activity,
     private val onShift: () -> Unit,
-    private val onPauseOffers: () -> Unit,
+    private val onPrioritize: (Delivery) -> Unit,
+    private val onEndPlatform: (DeliveryApp) -> Unit,
+    private val earnings: (String?) -> List<EarningsDay>,
     private val onAccept: () -> Unit,
     private val onReject: () -> Unit,
     private val onDirections: (Delivery) -> Unit,
@@ -69,10 +71,9 @@ internal class RiderScreen(
     private val onStrictness: (Strictness) -> Unit,
     private val onDeliveryApp: (DeliveryApp) -> Unit,
     private val onRefill: () -> Unit,
-    private val onResetSampleData: (() -> Unit)?,
-    private val orders: () -> List<OrderRecord>
+    private val onResetSampleData: (() -> Unit)?
 ) {
-    private enum class Tab { RIDE, ORDERS, SETTINGS }
+    private enum class Tab { RIDE, ORDERS, STATISTICS, SETTINGS }
     private enum class Icon { WAVE, ROUTE, ORDERS, SETTINGS, PIN, CHECK }
 
     private enum class Appearance(val label: String) {
@@ -156,6 +157,7 @@ internal class RiderScreen(
     private var state: RiderViewState? = null
     private var localized = activity.withRiderLanguage(RiderLanguage.ENGLISH)
     private var tab = Tab.RIDE
+    private var statisticsPlatform: DeliveryApp? = null
     private var micAllowed = false
     private var awake = false
     private var voice = VoiceStatus(null, null, null)
@@ -236,6 +238,7 @@ internal class RiderScreen(
                 else -> drawHome(screen)
             }
             Tab.ORDERS -> drawOrders(screen)
+            Tab.STATISTICS -> drawStatistics()
             Tab.SETTINGS -> drawSettings(screen)
         }
         drawFooter(screen)
@@ -250,10 +253,9 @@ internal class RiderScreen(
         })
         val stateText = when {
             !screen.shiftOn -> string(R.string.off_shift)
-            screen.paused -> string(R.string.offers_paused)
             else -> string(R.string.on_shift)
         }
-        val stateColor = if (screen.shiftOn && !screen.paused) mint else muted
+        val stateColor = if (screen.shiftOn) mint else muted
         header.addView(pill(stateText, stateColor))
     }
 
@@ -266,10 +268,8 @@ internal class RiderScreen(
             ))
             content.add(button(if (resume) string(R.string.resume_shift) else string(R.string.start_shift), primary = true, action = onShift), 12)
         } else {
-            val (title, details) = when {
-                screen.paused -> string(R.string.offers_paused) to string(R.string.paused_hint)
-                else -> string(R.string.waiting_orders) to string(R.string.waiting_hint)
-            }
+            val title = string(R.string.waiting_orders)
+            val details = string(R.string.waiting_hint)
             content.add(card(raised).apply {
                 addIcon(this, Icon.WAVE, mint, surface, 46)
                 add(text(title, 29, ink, true), 14)
@@ -286,7 +286,6 @@ internal class RiderScreen(
         content.add(voiceCard(), 14)
         if (screen.shiftOn) {
             content.add(row().apply {
-                weighted(this, button(if (screen.paused) string(R.string.resume_offers) else string(R.string.pause_offers), action = onPauseOffers))
                 weighted(this, button(string(R.string.end_shift), action = onShift), 8)
             }, 12)
         }
@@ -383,36 +382,56 @@ internal class RiderScreen(
         // Active deliveries first: each shows its stage and its own action buttons.
         if (screen.deliveries.isNotEmpty()) {
             content.add(text(string(R.string.active_delivery), 18, ink, true), 16)
-            for (delivery in screen.deliveries) content.add(deliveryCard(screen, delivery), 10)
+            for (delivery in screen.deliveries) {
+                content.add(deliveryCard(screen, delivery), 10)
+                if (screen.deliveries.size > 1) {
+                    val selected = screen.priorityId == delivery.order.id
+                    content.add(settingOption(
+                        string(R.string.priority_delivery, delivery.order.platform), selected
+                    ) { onPrioritize(delivery) }, 6)
+                }
+            }
         }
 
-        val records = orders().filter { it.stage == null || it.stage == DeliveryStage.DELIVERED }
-        if (records.isEmpty()) {
-            if (screen.deliveries.isEmpty()) {
-                content.add(card().apply { add(text(string(R.string.history_empty), 17, ink, true)) }, 14)
-            }
-            return
+        if (screen.deliveries.isEmpty()) {
+            content.add(card().apply { add(text(string(R.string.no_active_deliveries), 17, ink, true)) }, 14)
         }
-        content.add(text(string(R.string.recent_orders), 18, ink, true), 20)
-        for (record in records) {
-            val order = record.order
-            val label = when {
-                record.stage == DeliveryStage.DELIVERED -> string(R.string.delivered)
-                record.stage == DeliveryStage.PICKUP -> string(R.string.pickup_due)
-                record.stage == DeliveryStage.DROPOFF -> string(R.string.dropoff_due)
-                record.status == OrderStatus.ACCEPTED -> string(R.string.accepted)
-                record.status == OrderStatus.REJECTED -> string(R.string.rejected)
-                else -> continue
+        if (screen.shiftOn) {
+            for (app in screen.deliveryApps.filter { it.label !in screen.endedPlatforms }) {
+                content.add(button(string(R.string.end_platform_shift, app.label)) { onEndPlatform(app) }, 10)
             }
+        }
+    }
+
+    private fun drawStatistics() {
+        val days = earnings(statisticsPlatform?.label)
+        content.add(text(string(R.string.statistics), 28, ink, true))
+        content.add(text(string(R.string.earnings_over_time), 16, muted), 8)
+        content.add(settingOption(string(R.string.statistics_total), statisticsPlatform == null) {
+            statisticsPlatform = null
+            draw()
+        }, 10)
+        for (app in DeliveryApp.entries) {
+            content.add(settingOption(app.label, statisticsPlatform == app) {
+                statisticsPlatform = app
+                draw()
+            }, 6)
+        }
+        content.add(metric(string(R.string.total_earnings), formatCents(days.sumOf { it.cents }), mint), 16)
+        if (days.isEmpty()) content.add(text(string(R.string.no_completed_deliveries), 16, muted), 12)
+        val peak = days.maxOfOrNull { it.cents }?.coerceAtLeast(1) ?: 1L
+        for (day in days) {
             content.add(card().apply {
+                add(text("${day.date}  ·  ${formatCents(day.cents)}", 17, ink, true))
+                add(text(string(R.string.statistics_deliveries, day.deliveries), 14, muted), 4)
                 add(row().apply {
-                    weighted(this, text(order.restaurant, 17, ink, true))
-                    addView(text(order.fee, 17, mint, true))
-                })
-                add(platformLabel(order), 5)
-                add(text("${order.pickup} → ${order.dropoff}", 15, muted), 5)
-                add(text(label, 13, if (record.stage != null) mint else muted, true), 7)
-            }, 10)
+                    background = rounded(raised, 4)
+                    val fraction = day.cents.toFloat() / peak
+                    addView(View(activity).apply { background = rounded(mint, 4) },
+                        LinearLayout.LayoutParams(0, dp(8), fraction))
+                    addView(View(activity), LinearLayout.LayoutParams(0, dp(8), 1f - fraction))
+                }.apply { weightSum = 1f }, 8)
+            }, 8)
         }
     }
 
@@ -513,6 +532,7 @@ internal class RiderScreen(
                 setPadding(dp(6), dp(5), dp(6), dp(5))
                 weighted(this, navItem(Tab.RIDE, Icon.ROUTE, string(R.string.ride)))
                 weighted(this, navItem(Tab.ORDERS, Icon.ORDERS, string(R.string.orders)), 4)
+                weighted(this, navItem(Tab.STATISTICS, Icon.ORDERS, string(R.string.statistics)), 4)
                 weighted(this, navItem(Tab.SETTINGS, Icon.SETTINGS, string(R.string.settings)), 4)
             })
         }

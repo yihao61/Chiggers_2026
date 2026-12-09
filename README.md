@@ -1,15 +1,28 @@
 # Rider Voice
 
-Rider Voice is a voice-first Android rider app. It reads incoming offers aloud and guides the rider from acceptance to pickup and drop-off. Orders currently come from a small fixed local queue. A dispatcher or Firebase can supply the queue later.
+Rider Voice is a voice assistant for Android delivery riders. The app uses a 40-order local simulator.
 
-## Ride flow
+## Features at a glance
 
-1. In **Settings**, choose **App language**, bicycle or motorbike directions, and the delivery apps for your sample offers. The language choice applies to the interface, spoken prompts, and voice recognition. Tap **Start shift** and grant microphone access to enable voice. The decision controls also work with microphone access off.
-2. The app reads the offer and starts its 60-second decision timer. Say **“Rider, accept”**, **“Rider, reject”**, or **“Rider, repeat”**. A repeat keeps the original deadline.
-3. On an accepted job, say **“Rider, directions”** to hear the current destination and open the maps app. Rider Voice listens in the foreground, and the delivery stays saved while maps is open. Return to Rider Voice for the next delivery action.
-4. Say **“Rider, picked up”** to move to drop-off. Say **“Rider, delivered”** and then **“confirm delivery”** to finish. The confirmation is tied to that delivery. Completed fees appear under **Today**.
-5. Use **“Rider, status”**, **“Rider, pause offers”**, **“Rider, resume”**, **“Rider, help”**, and **“Rider, end shift”** for shift controls. The app keeps one active delivery and saves it across restarts.
-6. **Orders** shows offers you accepted or rejected, with progress for accepted deliveries. **Settings → Reload sample orders** appends the fixed queue when it is empty and preserves the existing history.
+| Feature | Implemented in the demo | Yet to be implemented |
+| --- | --- | --- |
+| **Multi-Platform** | Select demo platforms in Settings. Offers display their platform, with up to two active deliveries, one per platform. | Detect and receive live offers from two delivery apps. |
+| **Timed Order Decisions** | Accept or reject an offer by voice or tap within 60 seconds of its first announcement. Name the platform before or after the command. | Submit decisions through the originating live app. |
+| **Maps Directions** | Set delivery priority in **Orders**. Directions for the priority delivery open Maps with its next stop first and the other delivery’s next stop second. | Verify routing with live platform data. |
+| **Hands-Free Delivery Progress** | Target pickup and drop-off commands by platform. Drop-off completion requires confirmation. | Sync progress and follow each live app’s status requirements. |
+| **Shift Controls** | Start Shift serves a fresh demo offer when available. End Shift closes open demo orders for the named platform, or ends the entire shift if no platform is specified. | End shifts through live platform integrations. |
+| **Performance Chart** | **Statistics**, immediately left of **Settings**, shows completed demo earnings by day across shifts, with **Total** and per-platform filters. | Include verified live earnings. |
+| **Spoken Order Alerts** | Reads payout, distance, pickup, and drop-off for demo offers. | Announce details supplied by live integrations. |
+| **Multilingual Voice Controls** | English, Mandarin, Malay, and Tamil, with adjustable command strictness. | Verify headset and noisy-environment speech on a real phone. |
+| **Appearance Settings** | Normal, Light, Dark, and Follow Phone. | |
+| **Demo Order Queue** | 40 local sample orders for testing. | |
+
+## Try the demo
+
+1. Choose a language, travel mode, and delivery platforms in **Settings**. Tap **Start shift**. Grant microphone access for voice commands or use the on-screen controls.
+2. For a Grab offer, say **“Rider, accept Grab”**, **“Rider, reject Grab”**, or **“Rider, repeat.”** Repeating keeps the original deadline.
+3. Open **Orders** to manage active deliveries. Say **“Rider, Grab picked up”** at pickup, then **“Rider, Grab delivered”** at drop-off and **“confirm delivery”** when prompted.
+4. Open **Statistics** to see completed payouts. Say **“Rider, end shift Grab”** to end Grab’s demo shift, or **“Rider, end shift”** to end the whole session.
 
 ## Voice controls
 
@@ -20,7 +33,7 @@ Rider Voice is a voice-first Android rider app. It reads incoming offers aloud a
 | Malay | Rider, penunggang, or pemandu | terima, tolak, ulang, arah, sudah ambil, sudah hantar, sahkan penghantaran |
 | Tamil | ஓட்டுநர் / டிரைவர் | ஏற்று, நிராகரி, மீண்டும் சொல், வழி, எடுத்துவிட்டேன், கொடுத்துவிட்டேன், விநியோகத்தை உறுதிசெய் |
 
-You can say the wake word alone, wait for the beep, then give the command within eight seconds. The app uses the phone’s speech service and listens during a foreground shift. Rider Voice classifies recognised text on-device. In **Settings**, **Strict** requires exact commands, **Normal** also recognises known variants and supported sentences like “I’d like to accept this order,” and **Relaxed** also tolerates a small wake-word error. Ambiguous commands leave the order pending in all three modes.
+You can say the wake word alone, wait for the beep, then give the command within eight seconds. The app uses the phone’s speech service and listens during a foreground shift. Known commands are interpreted locally. Eligible unmatched phrases can be sent to Gemini when configured. In **Settings**, **Strict** requires exact commands, **Normal** also recognises known variants and supported sentences like “I’d like to accept this order,” and **Relaxed** also tolerates a small wake-word error. Ambiguous commands leave the order pending in all three modes.
 
 ## Debugging order data
 
@@ -33,7 +46,7 @@ WHERE status IN ('ACCEPTED', 'REJECTED')
 ORDER BY id DESC;
 ```
 
-For a clean run, end the shift and confirm **Settings → Debug data → Reset sample data**. This clears order history, the active delivery, and earnings on that install, then restores the eight pending sample orders. It keeps app settings, including language.
+For a clean run, end the shift and confirm **Settings → Debug data → Reset sample data**. This clears order history, the active delivery, and earnings on that install, then restores the 40 pending sample orders. It keeps app settings, including language.
 
 ## Build
 

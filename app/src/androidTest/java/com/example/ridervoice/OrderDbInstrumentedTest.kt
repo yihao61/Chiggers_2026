@@ -18,6 +18,32 @@ import java.util.UUID
 @RunWith(AndroidJUnit4::class)
 class OrderDbInstrumentedTest {
     @Test
+    fun platformShiftEndsOnlyItsOrdersAndPreservesCompletedEarnings() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "platform-shift-${UUID.randomUUID()}.db"
+        try {
+            OrderDb(context, name).use { db ->
+                val (first, second, pending, other) = db.somePending(4)
+                assertTrue(db.acceptForDelivery(first.id, "Grab"))
+                assertTrue(db.acceptForDelivery(second.id, "Foodpanda"))
+                val completed = db.activeDeliveries().single { it.order.id == first.id }
+                assertTrue(db.advance(completed))
+                assertTrue(db.advance(completed.copy(stage = DeliveryStage.DROPOFF)))
+
+                assertTrue(db.acceptForDelivery(other.id, "Grab"))
+                db.closeShiftOrders(pending.copy(platform = "Foodpanda"), "Foodpanda")
+                assertEquals(other.id, db.activeDeliveries().single().order.id)
+                assertEquals(null, db.pendingOrder(pending.id))
+                assertEquals(first.feeCents.toLong(), db.earningsByDay(null).sumOf { it.cents })
+                assertEquals(first.feeCents.toLong(), db.earningsByDay("Grab").sumOf { it.cents })
+                assertTrue(db.earningsByDay("Foodpanda").isEmpty())
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
+    @Test
     fun upgradesMainBranchOrdersWithoutChangingTheirDecisionsOrFees() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val name = "legacy-test-${UUID.randomUUID()}.db"

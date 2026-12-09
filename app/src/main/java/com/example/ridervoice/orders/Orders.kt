@@ -11,7 +11,7 @@ import java.util.Locale
 
 fun formatCents(cents: Long): String = String.format(Locale.US, "$%d.%02d", cents / 100, cents % 100)
 
-enum class OrderStatus { PENDING, ACCEPTED, REJECTED, EXPIRED }
+enum class OrderStatus { PENDING, ACCEPTED, REJECTED, EXPIRED, CANCELLED }
 enum class DeliveryStage { PICKUP, DROPOFF, DELIVERED }
 
 internal enum class DeliveryApp(val label: String, val color: Int) {
@@ -53,6 +53,8 @@ data class Delivery(val order: Order, val stage: DeliveryStage) {
 }
 
 data class OrderRecord(val order: Order, val status: OrderStatus, val stage: DeliveryStage?)
+data class EarningsDay(val date: String, val cents: Long, val deliveries: Int)
+
 data class RiderSummary(val earnedToday: Long, val deliveredToday: Int)
 
 class OrderDb(context: Context, databaseName: String = "orders.db") :
@@ -248,6 +250,40 @@ class OrderDb(context: Context, databaseName: String = "orders.db") :
             "id = ? AND status = 'ACCEPTED' AND delivery_stage = ?",
             arrayOf(delivery.order.id.toString(), delivery.stage.name)
         ) == 1
+    }
+
+    fun closeShiftOrders(offer: Order?, platform: String?) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            if (offer != null) finish(offer.id, OrderStatus.CANCELLED, offer.platform)
+            val active = "status = 'ACCEPTED' AND delivery_stage IN ('PICKUP', 'DROPOFF')"
+            db.update(
+                "orders", ContentValues().apply {
+                    put("status", OrderStatus.CANCELLED.name)
+                    putNull("delivery_stage")
+                },
+                if (platform == null) active else "$active AND platform = ? COLLATE NOCASE",
+                platform?.let { arrayOf(it) }
+            )
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun earningsByDay(platform: String?): List<EarningsDay> {
+        val filter = if (platform == null) "" else " AND platform = ? COLLATE NOCASE"
+        return readableDatabase.rawQuery(
+            "SELECT date(delivered_at / 1000, 'unixepoch', 'localtime') AS day, SUM(fee_cents), COUNT(*) " +
+                "FROM orders WHERE delivery_stage = 'DELIVERED' AND delivered_at IS NOT NULL$filter " +
+                "GROUP BY day ORDER BY day DESC",
+            platform?.let { arrayOf(it) }
+        ).use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) add(EarningsDay(cursor.getString(0), cursor.getLong(1), cursor.getInt(2)))
+            }
+        }
     }
 
     fun summary(): RiderSummary {

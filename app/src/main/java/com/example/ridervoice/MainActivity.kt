@@ -75,7 +75,8 @@ class MainActivity : ComponentActivity() {
     private var voiceStatus = VoiceStatus(null, null, null)
     private var foreground = false
     private var onShift = false
-    private var offersPaused = false
+    private var endedPlatforms = emptySet<String>()
+    private var priorityId: Long? = null
     private var requestingMicrophone = false
     private var offer: Offer? = null
     private var deliveries: List<Delivery> = emptyList()
@@ -127,7 +128,8 @@ class MainActivity : ComponentActivity() {
         db = OrderDb(this)
         deliveries = db.activeDeliveries()
         onShift = savedInstanceState?.getBoolean("shift") == true
-        offersPaused = savedInstanceState?.getBoolean("offers_paused") == true
+        endedPlatforms = savedInstanceState?.getStringArrayList("ended_platforms")?.toSet().orEmpty()
+        priorityId = savedInstanceState?.getLong("priority_id")?.takeIf { it > 0 }
         requestingMicrophone = savedInstanceState?.getBoolean("requesting_microphone") == true
         if (onShift) {
             val id = savedInstanceState?.getLong("offer_id") ?: 0
@@ -138,7 +140,9 @@ class MainActivity : ComponentActivity() {
         screen = RiderScreen(
             activity = this,
             onShift = ::toggleShift,
-            onPauseOffers = { setOfferPause(!offersPaused) },
+            onPrioritize = { priorityId = it.order.id; render() },
+            onEndPlatform = { endPlatform(it.label) },
+            earnings = db::earningsByDay,
             onAccept = { decide(OrderStatus.ACCEPTED) },
             onReject = { decide(OrderStatus.REJECTED) },
             onDirections = ::directions,
@@ -150,8 +154,7 @@ class MainActivity : ComponentActivity() {
             onStrictness = ::selectStrictness,
             onDeliveryApp = ::toggleDeliveryApp,
             onRefill = ::refillQueue,
-            onResetSampleData = if (debuggable) ::confirmResetSampleData else null,
-            orders = { db.orderHistory() }
+            onResetSampleData = if (debuggable) ::confirmResetSampleData else null
         )
         voice = Voice(this, language, ::onRecognitionFinal) {
             voiceStatus = it
@@ -169,7 +172,8 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean("shift", onShift)
-        outState.putBoolean("offers_paused", offersPaused)
+        outState.putStringArrayList("ended_platforms", ArrayList(endedPlatforms))
+        outState.putLong("priority_id", priorityId ?: 0)
         outState.putBoolean("requesting_microphone", requestingMicrophone)
         outState.putLong("offer_id", offer?.order?.id ?: 0)
         outState.putString("offer_platform", offer?.order?.platform)
@@ -178,8 +182,9 @@ class MainActivity : ComponentActivity() {
 
     private fun render() {
         screen.render(RiderViewState(
-            onShift, offersPaused, language, travelMode, db.summary(), offer?.order,
-            deliveries, confirmationFor, message, strictness, deliveryApps
+            onShift, language, travelMode, db.summary(), offer?.order,
+            deliveries.sortedByDescending { it.order.id == priorityId }, confirmationFor, message,
+            strictness, deliveryApps, endedPlatforms, priorityId
         ))
         if (offer?.deadline != null) {
             screen.showTimeLeft((checkNotNull(offer?.deadline) - elapsedRealtime()).coerceAtLeast(0), DECISION_MS)
@@ -215,8 +220,10 @@ class MainActivity : ComponentActivity() {
     internal fun startShift() {
         if (onShift) return
         onShift = true
-        offersPaused = false
+        endedPlatforms = emptySet()
+        priorityId = null
         deliveries = db.activeDeliveries()
+        if (deliveries.isEmpty()) db.refillQueue()
         clearInteraction()
         message = null
         render()
@@ -232,7 +239,10 @@ class MainActivity : ComponentActivity() {
 
     private fun stopShift(message: String, speak: Boolean) {
         onShift = false
-        offersPaused = false
+        db.closeShiftOrders(offer?.order, platform = null)
+        deliveries = db.activeDeliveries()
+        endedPlatforms = emptySet()
+        priorityId = null
         requestingMicrophone = false
         offer = null
         handler.removeCallbacksAndMessages(null)
@@ -254,7 +264,7 @@ class MainActivity : ComponentActivity() {
         if (!foreground || !onShift) return
         listen()
         // Offers keep coming while at least one platform is free to take a new delivery.
-        if (offer == null && confirmationFor == null && !offersPaused && hasFreePlatform()) {
+        if (offer == null && confirmationFor == null && hasFreePlatform()) {
             handler.removeCallbacks(nextOffer)
             handler.postDelayed(nextOffer, delay)
         }
@@ -263,18 +273,17 @@ class MainActivity : ComponentActivity() {
     /** True when at least one selected platform has no active delivery. */
     private fun hasFreePlatform(): Boolean {
         val busy = deliveries.map { it.order.platform }.toSet()
-        return DeliveryApp.entries.any { it in deliveryApps && it.label !in busy }
+        return deliveries.size < 2 && deliveryApps.any { it.label !in busy && it.label !in endedPlatforms }
     }
 
     private fun showNextOffer() {
-        if (!foreground || !onShift || offer != null || confirmationFor != null || offersPaused) return
+        if (!foreground || !onShift || offer != null || confirmationFor != null) return
         val busy = deliveries.map { it.order.platform }.toSet()
-        // Pull a few random pending orders and pick the first whose assigned platform is free,
-        // so a platform already on a delivery is skipped until that delivery is completed.
-        val order = db.somePending(DeliveryApp.entries.size + 4)
-            .firstOrNull { appFor(it).label !in busy } ?: return
+        if (!hasFreePlatform()) return
+        val available = deliveryApps.filter { it.label !in busy && it.label !in endedPlatforms }
+        val order = db.somePending(1).firstOrNull() ?: return
         clearInteraction()
-        val current = Offer(order.copy(platform = appFor(order).label))
+        val current = Offer(order.copy(platform = available.random().label))
         offer = current
         announce(current)
     }
@@ -330,7 +339,7 @@ class MainActivity : ComponentActivity() {
                 message = string(R.string.offer_timed_out)
                 language.expired
             }
-            OrderStatus.PENDING -> error("A decision must close the offer")
+            OrderStatus.PENDING, OrderStatus.CANCELLED -> error("A decision must close the offer")
         }
         render()
         say(prompt) { readyForWork() }
@@ -367,6 +376,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun advanceFromTap(target: Delivery) {
+        if (offer?.let { it.deadline == null } == true) return
         if (target.stage == DeliveryStage.PICKUP) pickUp(target) else requestDropoffConfirmation(target)
     }
 
@@ -418,10 +428,11 @@ class MainActivity : ComponentActivity() {
         confirmationFor = null
         awakeUntil = 0
         render()
-        say(speech.cancelled)
+        say(speech.cancelled) { readyForWork() }
     }
 
     private fun directions(current: Delivery) {
+        if (offer?.let { it.deadline == null } == true) return
         if (confirmationFor != null && confirmationFor != current.order.id) {
             say(speech.unavailable)
             return
@@ -429,14 +440,15 @@ class MainActivity : ComponentActivity() {
         say(spokenDestination(current)) {
             if (current in deliveries) {
                 val address = Uri.encode(current.destination + ", Singapore")
-                val route = Uri.parse("https://www.google.com/maps/dir/")
+                val nextStop = deliveries.firstOrNull { current.order.id == priorityId && it != current }
+                val routeBuilder = Uri.parse("https://www.google.com/maps/dir/")
                     .buildUpon()
                     .appendQueryParameter("api", "1")
-                    .appendQueryParameter("destination", current.destination + ", Singapore")
+                    .appendQueryParameter("destination", (nextStop ?: current).destination + ", Singapore")
                     .appendQueryParameter("travelmode", travelMode.mapsValue)
                     .appendQueryParameter("dir_action", "navigate")
-                    .build()
-                val maps = Intent(Intent.ACTION_VIEW, route).setPackage("com.google.android.apps.maps")
+                if (nextStop != null) routeBuilder.appendQueryParameter("waypoints", current.destination + ", Singapore")
+                val maps = Intent(Intent.ACTION_VIEW, routeBuilder.build()).setPackage("com.google.android.apps.maps")
                 val otherMaps = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=$address"))
                 if (!openMap(maps) && !openMap(otherMaps)) {
                     message = string(R.string.maps_not_found)
@@ -487,20 +499,33 @@ class MainActivity : ComponentActivity() {
         return selected[(order.id % selected.size).toInt()]
     }
 
-    private fun setOfferPause(paused: Boolean) {
-        if (!onShift || offersPaused == paused) {
-            listen()
+    private fun endPlatform(platform: String) {
+        if (!onShift || deliveryApps.none { it.label == platform } || platform in endedPlatforms) {
+            say(speech.unavailable)
             return
         }
-        if (offer != null || confirmationFor != null) {
-            say(speech.decideFirst)
+        if (deliveryApps.all { it.label == platform || it.label in endedPlatforms }) {
+            stopShift(string(R.string.shift_ended), speak = true)
             return
         }
-        offersPaused = paused
-        if (paused) handler.removeCallbacks(nextOffer)
-        message = if (paused) string(R.string.new_offers_paused) else string(R.string.new_offers_resumed)
+
+        val closingOffer = offer?.takeIf { it.order.platform == platform }
+        val needsAnnouncement = offer?.deadline == null && offer != null && closingOffer == null
+        db.closeShiftOrders(closingOffer?.order, platform)
+        endedPlatforms = endedPlatforms + platform
+        deliveries = db.activeDeliveries()
+        if (closingOffer != null) {
+            offer = null
+            handler.removeCallbacks(tick)
+        }
+        if (deliveries.none { it.order.id == confirmationFor }) confirmationFor = null
+        cancelClassification()
+        awakeUntil = 0
+        message = getString(R.string.platform_shift_ended, platform)
         render()
-        say(if (paused) speech.paused else speech.resumed) { readyForWork(0) }
+        say(checkNotNull(message)) {
+            if (needsAnnouncement) offer?.let(::announce) else readyForWork(0)
+        }
     }
 
     internal fun selectLanguage(selected: RiderLanguage) {
@@ -537,7 +562,7 @@ class MainActivity : ComponentActivity() {
     private fun refillQueue() {
         message = if (db.refillQueue()) string(R.string.samples_loaded) else string(R.string.finish_queue_before_reloading)
         render()
-        if (onShift && !offersPaused) readyForWork()
+        if (onShift) readyForWork()
     }
 
     private fun say(text: String, finished: () -> Unit = ::listen) {
@@ -646,6 +671,15 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun act(command: Command, platform: String? = null) {
+        val targetPlatform = when (command) {
+            Command.ACCEPT, Command.REJECT, Command.REPEAT -> offer?.order?.platform ?: confirming()?.order?.platform
+            Command.CONFIRM_DELIVERY, Command.CANCEL -> confirming()?.order?.platform
+            else -> null
+        }
+        if (platform != null && targetPlatform != null && platform != targetPlatform) {
+            say(speech.noPlatformDelivery)
+            return
+        }
         when (command) {
             Command.ACCEPT -> when {
                 offer != null -> decide(OrderStatus.ACCEPTED)
@@ -664,10 +698,14 @@ class MainActivity : ComponentActivity() {
             }
             Command.STATUS -> reportStatus()
             Command.HELP -> say(help())
-            Command.DIRECTIONS -> resolveDelivery(platform, stage = null)?.let(::directions)
-            Command.PAUSE -> setOfferPause(true)
-            Command.RESUME -> setOfferPause(false)
-            Command.END_SHIFT -> if (offer != null) say(speech.decideFirst) else stopShift(string(R.string.shift_ended), speak = true)
+            Command.DIRECTIONS -> {
+                val target = deliveries.firstOrNull { platform == null && it.order.id == priorityId }
+                    ?: resolveDelivery(platform, stage = null)
+                target?.let(::directions)
+            }
+            Command.PAUSE, Command.RESUME -> say(speech.unavailable)
+            Command.END_SHIFT -> if (platform != null) endPlatform(platform)
+                else stopShift(string(R.string.shift_ended), speak = true)
             Command.PICKED_UP -> resolveDelivery(platform, DeliveryStage.PICKUP)?.let(::pickUp)
             Command.DELIVERED -> resolveDelivery(platform, DeliveryStage.DROPOFF)?.let(::requestDropoffConfirmation)
             Command.CONFIRM_DELIVERY -> confirming()?.let(::confirmDropoff) ?: say(speech.unavailable)

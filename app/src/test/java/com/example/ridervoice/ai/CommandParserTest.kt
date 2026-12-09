@@ -6,6 +6,23 @@ import org.junit.Test
 
 class CommandParserTest {
     @Test
+    fun namedCommandsAndConflictingTargets() {
+        val language = RiderLanguage.ENGLISH
+        val accept = CommandParser.resolve(listOf("Rider, accept GrabFood"), false, language)
+        assertEquals(Command.ACCEPT, accept.command)
+        assertEquals("Grab", accept.platform)
+
+        val end = CommandParser.resolve(listOf("Rider, Foodpanda end shift"), false, language)
+        assertEquals(Command.END_SHIFT, end.command)
+        assertEquals("Foodpanda", end.platform)
+
+        val conflict = CommandParser.resolve(
+            listOf("Rider, accept Grab", "Rider, accept Panda"), false, language
+        )
+        assertEquals(Command.UNCLEAR, conflict.command)
+    }
+
+    @Test
     fun `accepts complete affirmative phrases addressed to the app`() {
         for (phrase in listOf("Rider, accept", "Rider, except", "Hey Rider, please take it", "Rider, I’ll accept.")) {
             assertEquals(phrase, Command.ACCEPT, CommandParser.parse(phrase, awake = false))

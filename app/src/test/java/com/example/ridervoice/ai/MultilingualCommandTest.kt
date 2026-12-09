@@ -56,7 +56,8 @@ class MultilingualCommandTest {
         assertEquals(Command.ACCEPT, CommandParser.parse("Rider, please accept", false, strictness = Strictness.STRICT))
         assertEquals(Command.UNCLEAR, CommandParser.parse("Rider, except", false, strictness = Strictness.STRICT))
         assertEquals(Command.ACCEPT, CommandParser.parse("Rider, except", false))
-        assertEquals(Command.ACCEPT, CommandParser.parse("write a set", false))
+        assertEquals(Command.NONE, CommandParser.parse("write a set", false))
+        assertEquals(Command.ACCEPT, CommandParser.parse("Rider, write a set", false))
         assertEquals(Command.NONE, CommandParser.parse("wider reject", false))
         assertEquals(Command.REJECT, CommandParser.parse("wider reject", false, strictness = Strictness.RELAXED))
         for (level in Strictness.entries) {

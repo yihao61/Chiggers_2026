@@ -212,12 +212,13 @@ object CommandParser {
             val alternative = interpret(it, awake, language, strictness)
             when {
                 strictness == Strictness.STRICT ->
-                    alternative.command != primary.command || alternative.sentence?.intent != primary.sentence?.intent
+                    alternative.command != primary.command || alternative.sentence?.intent != primary.sentence?.intent ||
+                        alternative.platform != primary.platform
                 // The phone's other guesses often mishear "Rider". Those guesses say nothing about the command.
                 alternative.command == Command.NONE || alternative.command == Command.WAKE_ONLY -> false
                 primary.sentence != null -> alternative.sentence?.intent != primary.sentence.intent
                 alternative.command == Command.UNCLEAR -> alternative.sentence != null || soundsNegative(it)
-                else -> alternative.command != primary.command
+                else -> alternative.command != primary.command || alternative.platform != primary.platform
             }
         }
         return if (disagree) unclear else primary
@@ -233,7 +234,6 @@ object CommandParser {
         val addressed = removePrefix(utterance, phrases.introductions, separator) ?: utterance
         val english = language == RiderLanguage.ENGLISH
         val allowAliases = strictness != Strictness.STRICT
-        if (english && allowAliases && addressed == "write a set") return SpeechDecision(Command.ACCEPT)
 
         val wake = if (english && allowAliases) phrases.wake + englishWakeAliases else phrases.wake
         val afterWake = removePrefix(addressed, wake, separator)
@@ -249,9 +249,17 @@ object CommandParser {
 
         decideFrom(afterPlatform, phrases, language, allowAliases, strictness, afterWake, platform)
             ?.let { return it }
+        if (platform == null) {
+            val (trailingPlatform, commandText) = stripTrailingPlatform(body, separator)
+            if (trailingPlatform != null) {
+                decideFrom(commandText, phrases, language, allowAliases, strictness, afterWake, trailingPlatform)
+                    ?.let { return it }
+                return unclear
+            }
+        }
         if (platform != null) {
             // Platform named but command unclear (e.g. "Rider, Grab"): try the original body too.
-            decideFrom(body, phrases, language, allowAliases, strictness, afterWake, null)?.let { return it }
+            return unclear
         }
         return when {
             strictness == Strictness.STRICT -> if (afterWake != null) unclear else ignored
@@ -297,10 +305,11 @@ object CommandParser {
     private fun stripPlatform(body: String, separator: String): Pair<String?, String> {
         // Longest names first so "grab food" wins over "grab", "food panda" over "panda".
         for ((spoken, label) in platformNames.entries.sortedByDescending { it.key.length }) {
+            val name = if (separator.isEmpty()) spoken.replace(" ", "") else spoken
             val rest = when {
-                body == spoken -> ""
+                body == name -> ""
                 separator.isNotEmpty() && body.startsWith("$spoken$separator") -> body.removePrefix("$spoken$separator")
-                separator.isEmpty() && body.startsWith(spoken) -> body.removePrefix(spoken)
+                separator.isEmpty() && body.startsWith(name) -> body.removePrefix(name)
                 else -> continue
             }
             return label to rest
@@ -308,10 +317,20 @@ object CommandParser {
         return null to body
     }
 
+    private fun stripTrailingPlatform(body: String, separator: String): Pair<String?, String> {
+        for ((spoken, label) in platformNames.entries.sortedByDescending { it.key.length }) {
+            val suffix = separator + if (separator.isEmpty()) spoken.replace(" ", "") else spoken
+            if (body.length > suffix.length && body.endsWith(suffix)) {
+                return label to body.removeSuffix(suffix)
+            }
+        }
+        return null to body
+    }
+
     private fun matchCommand(
         text: String, phrases: Phrases, language: RiderLanguage, allowAliases: Boolean
     ): Command? = operations.getValue(language)[text] ?: when {
-        language == RiderLanguage.ENGLISH && allowAliases && text == "except" -> Command.ACCEPT
+        language == RiderLanguage.ENGLISH && allowAliases && text in setOf("except", "write a set") -> Command.ACCEPT
         text in phrases.accept -> Command.ACCEPT
         text in phrases.reject -> Command.REJECT
         text in phrases.repeat -> Command.REPEAT

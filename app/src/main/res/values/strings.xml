@@ -111,4 +111,14 @@
     <string name="voice_normal">Normal</string>
     <string name="voice_relaxed">Relaxed</string>
     <string name="waiting_for_wake">Say “Rider” to talk</string>
+    <string name="statistics">Statistics</string>
+    <string name="earnings_over_time">Earnings over time</string>
+    <string name="statistics_total">Total</string>
+    <string name="total_earnings">Total earnings</string>
+    <string name="no_completed_deliveries">No completed deliveries yet</string>
+    <string name="statistics_deliveries">Completed deliveries: %1$d</string>
+    <string name="no_active_deliveries">No active deliveries</string>
+    <string name="end_platform_shift">End %1$s shift</string>
+    <string name="platform_shift_ended">%1$s shift ended</string>
+    <string name="priority_delivery">Prioritize %1$s</string>
 </resources>

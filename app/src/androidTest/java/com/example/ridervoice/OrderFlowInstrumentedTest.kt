@@ -81,7 +81,7 @@ class OrderFlowInstrumentedTest {
     }
 
     @Test
-    fun timeoutWinsOverAReplyAndEndingTheShiftKeepsTheNextOrderPending() = withOrder { activity, clock, db ->
+    fun timeoutAndShiftEndBothWinOverLateReplies() = withOrder { activity, clock, db ->
         val expiredResponse = askClassifier(activity)
         clock.addAndGet(DECISION_MS)
         awaitText(activity, "Offer timed out.")
@@ -94,7 +94,7 @@ class OrderFlowInstrumentedTest {
         activity.onActivity { it.stopShift("Shift ended.") }
         stoppedResponse.complete("ACCEPT")
         awaitMainThread()
-        assertEquals(OrderTotals(0, 0, 1, SEED_ORDERS - 1, 0), db.totals())
+        assertEquals(OrderTotals(0, 0, 1, SEED_ORDERS - 2, 0), db.totals())
     }
 
     @Test
